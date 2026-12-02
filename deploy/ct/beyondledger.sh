@@ -1,15 +1,23 @@
 #!/usr/bin/env bash
 # BeyondLedger — Proxmox VE Helper-style script (self-hosted)
 #
-# Sources the community-scripts build.func (all the container-creation +
-# whiptail prompts machinery), but redirects ONLY the installer fetch to this
-# repo, so it runs deploy/install/beyondledger-install.sh from PSeros/BeyondLedger.
+# Sources the community-scripts engine (all the container-creation + whiptail
+# prompts machinery) from community-scripts/core, and points its scripts root at
+# this repo's deploy/ folder. The engine then fetches install/beyondledger-install.sh,
+# the in-container `update` command and the update run from PSeros/BeyondLedger.
 #
-# Run on the Proxmox host shell:
+# Run on the Proxmox host shell (install), or inside the container (update):
 #   bash -c "$(curl -fsSL https://raw.githubusercontent.com/PSeros/BeyondLedger/main/deploy/ct/beyondledger.sh)"
 #
-source <(curl -fsSL https://raw.githubusercontent.com/community-scripts/ProxmoxVE/main/misc/build.func \
-  | sed 's|community-scripts/ProxmoxVE/main/install/|PSeros/BeyondLedger/main/deploy/install/|g')
+# The engine moved from community-scripts/ProxmoxVE (misc/build.func) to its own
+# repo in Oct 2026; COMMUNITY_SCRIPTS_URL is its supported way to run a fork's scripts.
+export COMMUNITY_SCRIPTS_URL="${COMMUNITY_SCRIPTS_URL:-https://raw.githubusercontent.com/PSeros/BeyondLedger/main/deploy}"
+source <(curl -fsSL "${COMMUNITY_SCRIPTS_CORE_URL:-https://raw.githubusercontent.com/community-scripts/core/main}/core/build.func")
+# A failed download sources nothing and would let every line below fail on its own; stop here instead.
+if ! declare -F header_info build_container >/dev/null; then
+  echo "BeyondLedger: could not load the community-scripts engine (core/build.func). Nothing was changed." >&2
+  exit 1
+fi
 # License: MIT | https://github.com/community-scripts/ProxmoxVE/raw/main/LICENSE
 # Source: https://github.com/PSeros/BeyondLedger
 
