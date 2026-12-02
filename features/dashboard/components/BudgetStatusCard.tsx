@@ -3,6 +3,7 @@ import {getFormatter, getTranslations} from "next-intl/server";
 import {Card, Chip} from "@heroui/react";
 import {getBudgetsResolved} from "@/features/budget/db/budgets";
 import {isBudgetActiveInWindow} from "@/features/budget/period";
+import {budgetProgress} from "@/features/budget/progress";
 import {addDays, chartWindow, type Granularity, utcDate} from "@/features/expense/shared/db/cumulativeChart";
 
 // Dashboard budget status (Phase 12): the budgets closest to (or over) their cap this period, as
@@ -32,13 +33,8 @@ export default async function BudgetStatusCard({
     isBudgetActiveInWindow(budget, window.start, window.end),
   );
   const ranked = budgets
-    .map((budget) => {
-      // TODO: swap for budgetProgress().ratio from features/budget/progress.ts — this rule IS the
-      // canonical one the helper adopted, so the change is mechanical.
-      const ratio = budget.target > 0 ? budget.actual / budget.target : budget.actual > 0 ? Infinity : 0;
-      return {budget, ratio};
-    })
-    .sort((a, b) => b.ratio - a.ratio)
+    .map((budget) => ({budget, progress: budgetProgress(budget.target, budget.actual)}))
+    .sort((a, b) => b.progress.ratio - a.progress.ratio)
     .slice(0, MAX_ROWS);
 
   return (
@@ -51,11 +47,9 @@ export default async function BudgetStatusCard({
         {ranked.length === 0 ? (
           <p className="flex h-full items-center justify-center text-center text-sm text-muted">{tCommon("noData")}</p>
         ) : (
-          ranked.map(({budget, ratio}) => {
-            const isOver = ratio > 1;
-            const meterPct = Math.min(100, Math.round((Number.isFinite(ratio) ? ratio : 1) * 100));
+          ranked.map(({budget, progress}) => {
+            const {remaining, isOver, ratio, meterPercent: meterPct} = progress;
             const meterColor = isOver ? "bg-danger" : ratio >= 0.85 ? "bg-warning" : "bg-success";
-            const remaining = budget.target - budget.actual;
 
             return (
               <Link

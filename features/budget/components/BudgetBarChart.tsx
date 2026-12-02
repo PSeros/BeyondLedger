@@ -3,6 +3,7 @@
 import {useFormatter, useTranslations} from "next-intl";
 import {Card} from "@heroui/react";
 import type {BudgetResolved} from "@/features/budget/db/budgets";
+import {budgetProgress} from "@/features/budget/progress";
 
 // Budget bar chart — bullet layout, utilization scale. Each budget is a clean horizontal row (name
 // left, bar centre, absolute spent/target right, from the bullet idea) but the bar is drawn on a
@@ -13,19 +14,15 @@ export default function BudgetBarChart({budgets}: {budgets: BudgetResolved[]}) {
   const format = useFormatter();
   const t = useTranslations("budget");
 
+  // Same numbers as BudgetCard and the MQTT publisher. A target-less budget with spend has an
+  // Infinity ratio: it sorts first and is drawn as the helper reports it, a red bar up to the cap at 100%.
   const rows = budgets
-    .map((budget) => {
-      // TODO: move to budgetProgress() in features/budget/progress.ts. The 150 is a bar-length
-      // rendering hack for a target-less budget (the shared helper reports 100), so switching it
-      // changes what this chart draws — worth a look, but not a mechanical swap.
-      const pct = budget.target > 0 ? (budget.actual / budget.target) * 100 : budget.actual > 0 ? 150 : 0;
-      return {budget, pct};
-    })
-    .sort((a, b) => b.pct - a.pct);
+    .map((budget) => ({budget, progress: budgetProgress(budget.target, budget.actual)}))
+    .sort((a, b) => b.progress.ratio - a.progress.ratio);
 
   // One shared axis so bar lengths are comparable; always show a little room past 100% so the cap
   // tick and any overspend are visible even when nothing is over budget.
-  const domainMax = Math.max(120, ...rows.map((row) => row.pct));
+  const domainMax = Math.max(120, ...rows.map((row) => row.progress.percent));
   const capLeft = (100 / domainMax) * 100;
 
   return (
@@ -34,9 +31,9 @@ export default function BudgetBarChart({budgets}: {budgets: BudgetResolved[]}) {
         <p className="text-sm">{t("chartTitle")}</p>
       </Card.Header>
       <Card.Content className="flex flex-col gap-3 pt-2">
-        {rows.map(({budget, pct}) => {
-          const over = pct > 100;
-          const color = over ? "var(--danger)" : pct >= 85 ? "var(--warning)" : "var(--success)";
+        {rows.map(({budget, progress}) => {
+          const pct = progress.percent;
+          const color = progress.isOver ? "var(--danger)" : progress.ratio >= 0.85 ? "var(--warning)" : "var(--success)";
           const fillPct = pct > 0 ? Math.max(2, (pct / domainMax) * 100) : 0;
 
           return (
