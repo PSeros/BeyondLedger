@@ -5,7 +5,7 @@ import {addDays, utcDate} from "@/features/expense/shared/db/cumulativeChart";
 import {nextOccurrence} from "@/features/expense/shared/db/recurrence";
 import type {ContractUpcomingRow} from "@/features/expense/fixed/types";
 
-// Upcoming card restricts to Active contracts by nature, so status is not applicable here.
+// Upcoming card skips ended contracts by nature, so status is not applicable here.
 type GetUpcomingFixedExpensesInput = Omit<ContractFilters, "status"> & {
   withinDays?: number;
 };
@@ -26,7 +26,8 @@ export async function getUpcomingFixedExpenses({
   const upcoming: ContractUpcomingRow[] = [];
 
   for (const contract of contracts) {
-    if (determineStatus(contract) !== "Active") {
+    // A Pending contract stays in: its first billing date (the start date) is exactly what is upcoming.
+    if (determineStatus(contract) === "Inactive") {
       continue;
     }
 

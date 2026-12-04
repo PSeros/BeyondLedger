@@ -1,5 +1,4 @@
 import {client} from "@/lib/prisma";
-import {determineStatus} from "@/lib/status";
 import {buildIncomeWhere, type IncomeFilters} from "@/features/income/db/incomeWhere";
 import {
   addDays,
@@ -103,14 +102,16 @@ export async function getFixedIncomeChartData(
   // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
   const projectUntil = projectionEnd(today, offset);
 
-  const active = incomes.filter((income) => determineStatus(income) === "Active");
+  // Every record, ended and future ones included: forEachOccurrence emits only the dates inside its own
+  // [startDate, endDate] span, so an ended one keeps the payments it made (a yearly one ended a week
+  // after its start still paid on that start) and a future one only feeds the upcoming line.
 
   // Per granularity: fitsGranularity drops a payout whose interval is longer than the view's period
   // (a yearly bonus hits 1 month in 12, which leaves the Ø line describing no real month).
   const streamFor = (granularity: "1M" | "1Y") => {
     const totalsByDay = new Map<string, number>();
     const upcomingTotalsByDay = new Map<string, number>();
-    for (const income of active) {
+    for (const income of incomes) {
       if (!fitsGranularity(income.frequency, granularity)) continue;
       const amount = Number(income.totalAmount);
       forEachOccurrence(

@@ -1,5 +1,4 @@
 import {client} from "@/lib/prisma";
-import {determineStatus} from "@/lib/status";
 import {buildBillWhere} from "@/features/expense/variable/db/billWhere";
 import {buildContractWhere} from "@/features/expense/fixed/db/contractWhere";
 import {buildIncomeWhere} from "@/features/income/db/incomeWhere";
@@ -56,6 +55,7 @@ function streamFor(
     const key = dateKey(row.date);
     totalsByDay.set(key, (totalsByDay.get(key) ?? 0) + row.amount);
   }
+  // Ended and future records included: forEachOccurrence stays inside each one's [startDate, endDate].
   for (const row of recurring) {
     if (!fitsGranularity(row.frequency, granularity)) continue;
     forEachOccurrence(row, row.startDate, projectUntil, (occurrence) => {
@@ -134,7 +134,6 @@ export async function getDashboardExpenseChartData(
   return buildViews(
     bills.map((bill) => ({date: bill.date, amount: Number(bill.totalAmount)})),
     contracts
-      .filter((contract) => determineStatus(contract) === "Active")
       .map((contract) => ({
         startDate: contract.startDate,
         endDate: contract.endDate,
@@ -175,7 +174,6 @@ export async function getDashboardIncomeChartData(
   return buildViews(
     variableIncome.map((income) => ({date: income.startDate, amount: Number(income.totalAmount)})),
     fixedIncome
-      .filter((income) => determineStatus(income) === "Active")
       .map((income) => ({
         startDate: income.startDate,
         endDate: income.endDate,
@@ -218,7 +216,6 @@ export async function getDashboardSavingChartData(
   return buildViews(
     oneOffs.map((saving) => ({date: saving.startDate, amount: Number(saving.totalAmount)})),
     plans
-      .filter((saving) => determineStatus(saving) === "Active")
       .map((saving) => ({
         startDate: saving.startDate,
         endDate: saving.endDate,
