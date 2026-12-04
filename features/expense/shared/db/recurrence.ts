@@ -95,6 +95,38 @@ export function forEachOccurrence(
   }
 }
 
+/**
+ * Calls `onSpan` for each payment whose paid-for span overlaps `[from, toExclusive)`. A payment pays
+ * for the time from its own date up to the next due date, but never past the record's endDate
+ * (inclusive): a record that ends before its next due date only ran, and so only paid, for that
+ * shorter span. A yearly contract billed on 01.09. and ended on 31.12. covers four months, an ongoing
+ * one twelve. Spreading each payment over its own span keeps the spread total equal to what was
+ * actually paid. Non-recurring records have no span and are skipped.
+ */
+export function forEachPaidSpan(
+  record: RecurringRecord,
+  from: Date,
+  toExclusive: Date,
+  onSpan: (spanStart: Date, spanEndExclusive: Date) => void,
+): void {
+  if (!recurs(record.frequency)) return;
+  const start = atMidnight(record.startDate);
+  const value = record.frequency.value;
+  const stop = record.endDate ? addDays(atMidnight(record.endDate), 1) : null;
+
+  // estimateStep can be one off either way; two steps back is always at or before the payment whose
+  // span reaches into `from`.
+  let step = Math.max(0, estimateStep(start, from, value) - 2);
+  for (;;) {
+    const payment = occurrenceAt(start, value, step);
+    if (payment >= toExclusive || (stop && payment >= stop)) return;
+    const next = occurrenceAt(start, value, step + 1);
+    const spanEnd = stop && stop < next ? stop : next;
+    if (spanEnd > from) onSpan(payment, spanEnd);
+    step += 1;
+  }
+}
+
 /** First occurrence on/after `from`, or null if the record ends before one lands. */
 export function nextOccurrence(record: RecurringRecord, from: Date): Date | null {
   let found: Date | null = null;
