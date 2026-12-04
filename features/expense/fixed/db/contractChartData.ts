@@ -1,5 +1,4 @@
 import {client} from "@/lib/prisma";
-import {determineStatus} from "@/lib/status";
 import {buildContractWhere, type ContractFilters} from "@/features/expense/fixed/db/contractWhere";
 import {
   addMonths,
@@ -15,7 +14,8 @@ import {fitsGranularity, forEachOccurrence} from "@/features/expense/shared/db/r
 import {getBaseline} from "@/features/settings/db/appSettings";
 import type {ContractChartData} from "@/features/expense/fixed/types";
 
-// Chart restricts to Active contracts by nature, so the status filter is not applicable here.
+// The chart projects every contract over its own [startDate, endDate] span, so the status filter is
+// not applicable here.
 type GetFixedExpenseChartDataInput = Omit<ContractFilters, "status">;
 
 export async function getFixedExpenseChartData(
@@ -36,7 +36,9 @@ export async function getFixedExpenseChartData(
   // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
   const projectUntil = projectionEnd(today, offset);
 
-  const active = contracts.filter((contract) => determineStatus(contract) === "Active");
+  // Every record, ended and future ones included: forEachOccurrence emits only the dates inside its own
+  // [startDate, endDate] span, so an ended one keeps the payments it made (a yearly one ended a week
+  // after its start still paid on that start) and a future one only feeds the upcoming line.
 
   // Contracts have no per-occurrence record (unlike Bill's `date`) — only a recurring amount +
   // frequency. Project the billing dates so they feed the same cumulative-sum machinery as the Bill
@@ -48,7 +50,7 @@ export async function getFixedExpenseChartData(
   const streamFor = (granularity: "1M" | "1Y") => {
     const totalsByDay = new Map<string, number>();
     const upcomingTotalsByDay = new Map<string, number>();
-    for (const contract of active) {
+    for (const contract of contracts) {
       if (!fitsGranularity(contract.frequency, granularity)) continue;
       const amount = Number(contract.totalAmount);
       forEachOccurrence(

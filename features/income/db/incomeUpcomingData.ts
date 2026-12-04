@@ -27,7 +27,8 @@ export async function getUpcomingFixedIncome({
   const upcoming: IncomeUpcomingRow[] = [];
 
   for (const income of incomes) {
-    if (determineStatus(income) !== "Active") {
+    // A Pending payout stays in: its first payment date (the start date) is exactly what is upcoming.
+    if (determineStatus(income) === "Inactive") {
       continue;
     }
 

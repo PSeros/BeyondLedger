@@ -12,7 +12,7 @@ export type ContractFilters = {
   tagIds?: number[];
   // Lifecycle status is derived from startDate/endDate (see determineStatus), not stored,
   // so it's expressed here as date clauses. Deliberately NOT applied to the chart/upcoming
-  // queries, which already restrict to Active contracts by nature.
+  // queries: they project each contract over its own [startDate, endDate] span.
   status?: LifecycleStatus;
 };
 
