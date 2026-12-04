@@ -6,15 +6,15 @@ import InsightsKpis from "@/features/insights/components/InsightsKpis";
 import InsightsTimeChart, {type TimePoint} from "@/features/insights/components/InsightsTimeChart";
 import InsightsDonut, {type DonutPanel} from "@/features/insights/components/InsightsDonut";
 import InsightsBoxPlot, {type BoxPanel} from "@/features/insights/components/InsightsBoxPlot";
-import InsightsKde from "@/features/insights/components/InsightsKde";
+import InsightsChange, {type ChangePanel} from "@/features/insights/components/InsightsChange";
 import InsightsTable from "@/features/insights/components/InsightsTable";
-import {boxesFor, breakdown, bucketTotals, chartUnitFor, computeStats, kde, samplesFor} from "@/features/insights/stats";
+import {boxesFor, breakdown, bucketTotals, changeByGroup, referencesFrom} from "@/features/insights/stats";
 import {getInsightsRows} from "@/features/insights/db/insightsRows";
 import {getSavedViews} from "@/features/insights/db/views";
 import {parseInsightsQuery, seriesOf, type InsightsSeries} from "@/features/insights/params";
-import {groupKey, unitKey} from "@/features/insights/labels";
-import {previousSpan, resolveWindow, spanFor} from "@/features/insights/window";
-import {getActiveWorkspaceId, getAnalysisStart, getLocale} from "@/features/settings/db/appSettings";
+import {groupKey} from "@/features/insights/labels";
+import {referenceSpans, resolveWindow, spanFor} from "@/features/insights/window";
+import {getActiveWorkspaceId, getAnalysisStart, getBaseline, getLocale} from "@/features/settings/db/appSettings";
 
 async function getFilterOptions(): Promise<InsightsFilterOptions> {
   const byName = {select: {id: true, name: true}, orderBy: {name: "asc"}} as const;
@@ -36,12 +36,13 @@ async function getFilterOptions(): Promise<InsightsFilterOptions> {
 export default async function InsightsPage({searchParams}: {searchParams: Promise<Record<string, string | string[] | undefined>>}) {
   const query = parseInsightsQuery(await searchParams);
   const window = resolveWindow(query.window);
-  const [workspaceId, options, t, locale, analysisStart] = await Promise.all([
+  const [workspaceId, options, t, locale, analysisStart, baseline] = await Promise.all([
     getActiveWorkspaceId(),
     getFilterOptions(),
     getTranslations("insights"),
     getLocale(),
     getAnalysisStart(),
+    getBaseline(),
   ]);
   const [rows, views] = await Promise.all([getInsightsRows(query, window, workspaceId), getSavedViews(options)]);
   const span = spanFor(window, rows, analysisStart);
@@ -49,30 +50,44 @@ export default async function InsightsPage({searchParams}: {searchParams: Promis
   const series = seriesOf(query.domain);
   const of = (domain: InsightsSeries) => rows.filter((row) => row.domain === domain);
 
-  const before = previousSpan(query.window, span);
-  const previousRows = before ? await getInsightsRows(query, before, workspaceId) : null;
+  // The baseline (settings: metric and lookback) that KPIs and the change card compare with: the same
+  // stretch of each earlier period, fetched in one go and split up; periods before the data don't count.
+  const spans = referenceSpans(query.window, span, baseline.lookback);
+  const referenceRows = spans.length
+    ? await getInsightsRows(query, {start: spans[spans.length - 1].period.start, end: spans[0].period.end}, workspaceId)
+    : [];
+  const references = referencesFrom(spans, referenceRows, referenceRows.at(-1)?.date ?? rows.at(-1)?.date ?? null);
+  const referenceLabel = !references.length ? null
+    : query.window.type === "range" ? t("reference.range")
+      : t(`reference.${query.window.type}`, {metric: t(`referenceMetric.${baseline.metric}`), count: references.length});
 
-  const chartUnit = chartUnitFor(span);
-  const totals = series.map((domain) => bucketTotals(of(domain), chartUnit, span));
+  const totals = series.map((domain) => bucketTotals(of(domain), query.unit, span));
   const points: TimePoint[] = [...(totals[0]?.keys() ?? [])].map((key) => ({
     key,
     ...Object.fromEntries(series.map((domain, i) => [domain, totals[i].get(key) ?? 0])),
   }));
   const weekdayNames = Array.from({length: 7}, (_, i) =>
     new Intl.DateTimeFormat(locale, {weekday: "short", timeZone: "UTC"}).format(new Date(Date.UTC(2024, 0, 1 + i))));
-  const donutPanels: DonutPanel[] = series.map((domain) => ({key: domain, rows: breakdown(of(domain), query.by, weekdayNames, 6)}));
+  const unitLabel = t(`unit.${query.unit}`);
+  // The share card shows the average per unit: each group's total over the span's buckets (empty
+  // ones included, as in the KPIs). With one bucket (unit = window) that is simply the total.
+  const buckets = Math.max(points.length, 1);
+  const donutPanels: DonutPanel[] = series.map((domain) => ({
+    key: domain,
+    rows: breakdown(of(domain), query.by, weekdayNames, 6).map((row) => ({...row, amount: row.amount / buckets})),
+  }));
   const boxPanels: BoxPanel[] = series.map((domain) => ({
     key: domain,
     boxes: boxesFor(of(domain), query.by, query.unit, span, weekdayNames),
   }));
   const groupLabel = t(groupKey(query.by, query.domain));
-  const unitLabel = t(unitKey(query.unit, query.domain));
-  const weekdayFallsBack = query.by === "weekday" && (query.unit === "week" || query.unit === "month");
-  const boxHint = t(weekdayFallsBack || (query.by === "weekday" && query.unit === "day") ? "boxHintDays" : "boxHintUnit", {unit: unitLabel});
 
-  const unitSamples = series.map((domain) => samplesFor(of(domain), query.unit, span));
-  const density = kde(unitSamples);
-  const medians = unitSamples.map((samples) => computeStats(samples).median);
+  const changePanels: ChangePanel[] = series.map((domain) => ({
+    key: domain,
+    changes: references.length
+      ? changeByGroup(of(domain), references.map((reference) => reference.rows.filter((row) => row.domain === domain)), query.by, weekdayNames, baseline.metric)
+      : null,
+  }));
 
   return (
     // Below lg the toolbar wraps to several rows, so the whole page scrolls instead of pinning it.
@@ -89,19 +104,27 @@ export default async function InsightsPage({searchParams}: {searchParams: Promis
             {/* Bento like the dashboard: a fixed row grid, tiles fill their cells (h-full). */}
             <div className="grid grid-flow-row-dense auto-rows-[6rem] grid-cols-2 gap-4 lg:grid-cols-6">
               <div className="col-span-2 row-span-2 lg:col-span-6 lg:row-span-1">
-                <InsightsKpis rows={rows} previousRows={previousRows} domain={query.domain} unit={query.unit} span={span} previousSpan={before}/>
+                <InsightsKpis
+                  rows={rows}
+                  references={references}
+                  metric={baseline.metric}
+                  referenceLabel={referenceLabel}
+                  domain={query.domain}
+                  unit={query.unit}
+                  span={span}
+                />
               </div>
               <div className="col-span-2 row-span-4 lg:col-span-4">
-                <InsightsTimeChart points={points} unit={chartUnit} series={[...series]}/>
+                <InsightsTimeChart points={points} unit={query.unit} series={[...series]}/>
               </div>
               <div className="col-span-2 row-span-4 lg:col-span-2">
-                <InsightsDonut panels={donutPanels} groupLabel={groupLabel}/>
-              </div>
-              <div className="col-span-2 row-span-3 lg:col-span-3 lg:row-span-4">
-                <InsightsKde points={density} series={[...series]} medians={medians} unitLabel={unitLabel}/>
+                <InsightsDonut panels={donutPanels} groupLabel={groupLabel} perUnit={buckets > 1 ? unitLabel : null}/>
               </div>
               <div className="col-span-2 row-span-4 lg:col-span-3">
-                <InsightsBoxPlot panels={boxPanels} title={t("boxTitle", {group: groupLabel})} hint={boxHint}/>
+                <InsightsChange panels={changePanels} title={t("changeTitle", {group: groupLabel})} referenceLabel={referenceLabel}/>
+              </div>
+              <div className="col-span-2 row-span-4 lg:col-span-3">
+                <InsightsBoxPlot panels={boxPanels} title={t("boxTitle", {group: groupLabel})}/>
               </div>
             </div>
             <Suspense>

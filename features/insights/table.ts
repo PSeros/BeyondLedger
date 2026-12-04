@@ -1,8 +1,21 @@
 import type {InsightsRow, InsightsRowKind} from "@/features/insights/db/insightsRows";
 import type {InsightsDomain, InsightsSeries, StatUnit} from "@/features/insights/params";
 
-// Table rows for the Insights entry list, following the page-wide unit (?u): single entries for
-// "item" / "bill", one row per day / week / month otherwise. Pure and client-safe.
+// Table rows for the Insights entry list. The table has its own level switch: line items, bills
+// (payments as they are), or one row per period of the page-wide unit (?u). Pure and client-safe.
+
+export const TABLE_LEVELS = ["item", "bill", "period"] as const;
+export type TableLevel = (typeof TABLE_LEVELS)[number];
+export const DEFAULT_TABLE_LEVEL: TableLevel = "bill";
+
+// Line items only exist on bills.
+export const tableLevelsFor = (domain: InsightsDomain): readonly TableLevel[] =>
+  domain === "income" || domain === "saving" ? TABLE_LEVELS.filter((level) => level !== "item") : TABLE_LEVELS;
+
+export function parseTableLevel(value: string | null, domain: InsightsDomain): TableLevel {
+  const levels = tableLevelsFor(domain);
+  return levels.includes(value as TableLevel) ? (value as TableLevel) : DEFAULT_TABLE_LEVEL;
+}
 
 export const TABLE_SORT_KEYS = ["date", "label", "counterparty", "category", "amount", "count"] as const;
 export type TableSortKey = (typeof TABLE_SORT_KEYS)[number];
@@ -21,20 +34,17 @@ export type InsightsTableRow = {
   href: string;
 };
 
-// One day / week / month. `date` is the period's first day; `amount` is what the shown domain sums
+// One day / week / month / quarter / year. `date` is the period's first day; `amount` is what the shown domain sums
 // to (net = income − expense − saving when all are shown), so it sorts like the entry amount column.
 export type PeriodRow = {key: string; date: string; amount: number; count: number} & Record<InsightsSeries, number>;
 
 export type InsightsTableResponse =
   | {mode: "entries"; rows: InsightsTableRow[]; total: number; nextOffset: number | null}
-  | {mode: "periods"; unit: "day" | "week" | "month"; rows: PeriodRow[]; total: number; nextOffset: number | null};
+  | {mode: "periods"; unit: StatUnit; rows: PeriodRow[]; total: number; nextOffset: number | null};
 
 export type TableRows =
   | {mode: "entries"; rows: InsightsTableRow[]}
-  | {mode: "periods"; unit: "day" | "week" | "month"; rows: PeriodRow[]};
-
-export const isPeriodUnit = (unit: StatUnit): unit is "day" | "week" | "month" =>
-  unit === "day" || unit === "week" || unit === "month";
+  | {mode: "periods"; unit: StatUnit; rows: PeriodRow[]};
 
 // "bill" folds a bill's matching lines into one row; payments stay as they are.
 export function toTableRows(rows: InsightsRow[], level: "item" | "bill"): InsightsTableRow[] {
@@ -77,8 +87,8 @@ export function toTableRows(rows: InsightsRow[], level: "item" | "bill"): Insigh
   return out;
 }
 
-// Period rows from per-bucket totals and counts (bucket keys: yyyy-mm-dd for day/week, yyyy-mm for
-// month). Empty periods are kept, so the rows match the KPI count and mean.
+// Period rows from per-bucket totals and counts (keyed by the bucket's first day). Empty periods are
+// kept, so the rows match the KPI count and mean.
 export function toPeriodRows(
   domain: InsightsDomain,
   totals: Record<InsightsSeries, Map<string, number>>,
@@ -90,7 +100,7 @@ export function toPeriodRows(
     const saving = totals.saving.get(key) ?? 0;
     return {
       key,
-      date: key.length === 7 ? `${key}-01` : key,
+      date: key,
       expense,
       income,
       saving,

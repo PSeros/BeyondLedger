@@ -1,19 +1,17 @@
-import {BREAKDOWN_DIMENSIONS, STAT_UNITS, type BreakdownDimension, type InsightsDomain, type StatUnit} from "@/features/insights/params";
+import {BREAKDOWN_DIMENSIONS, type BreakdownDimension, type InsightsDomain} from "@/features/insights/params";
+import type {TableLevel} from "@/features/insights/table";
 
-// Domain-aware labels for the stats unit (?u) and the grouping (?by): "Beleg" for expenses, "Zahlung"
-// for income, "Buchung" for savings; "Lieferant" vs "Quelle"; a pot ("Sparziel") is both category and
-// counterparty of a saving. Pure and client-safe; returns `insights.*` message keys.
-
-// Line items only exist on bills.
-export const unitsFor = (domain: InsightsDomain): readonly StatUnit[] =>
-  domain === "income" || domain === "saving" ? STAT_UNITS.filter((unit) => unit !== "item") : STAT_UNITS;
+// Domain-aware labels for the grouping (?by) and the table level: "Belege" for expenses, "Zahlungen"
+// for income, "Buchungen" for savings; "Lieferant" vs "Quelle"; a pot ("Sparziel") is both category
+// and counterparty of a saving. Pure and client-safe; returns `insights.*` message keys.
 
 // For savings, counterparty and category are the same thing (the pot), so only category is offered.
 export const dimensionsFor = (domain: InsightsDomain): readonly BreakdownDimension[] =>
   domain === "saving" ? BREAKDOWN_DIMENSIONS.filter((dimension) => dimension !== "counterparty") : BREAKDOWN_DIMENSIONS;
 
-export function unitKey(unit: StatUnit, domain: InsightsDomain): string {
-  return unit === "bill" ? `unitBill.${domain}` : `unit.${unit}`;
+// The table's level switch: "Positionen", "Belege" (per domain), "pro {unit}".
+export function tableLevelKey(level: TableLevel, domain: InsightsDomain): string {
+  return level === "bill" ? `tableLevel.bill.${domain}` : `tableLevel.${level}`;
 }
 
 // Capitalized label (selects, column headers).

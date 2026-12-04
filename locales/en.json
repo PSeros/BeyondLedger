@@ -466,7 +466,13 @@
     "domainBoth": "All",
     "net": "Surplus",
     "windowLabel": "Time window",
-    "periodMonthOfYear": "Specific month",
+    "window": {
+      "month": "Month",
+      "quarter": "Quarter",
+      "year": "Year",
+      "all": "All time",
+      "range": "Date range"
+    },
     "windowPickRange": "Pick dates",
     "groupIncomeCategories": "Income categories",
     "groupIncomeSources": "Income sources",
@@ -475,10 +481,10 @@
     "noResults": "Nothing matches these filters in this time window.",
     "unitLabel": "Values per",
     "unit": {
-      "item": "Line item",
       "day": "Day",
       "week": "Week",
       "month": "Month",
+      "quarter": "Quarter",
       "year": "Year"
     },
     "stat": {
@@ -524,15 +530,10 @@
     "savingsRate": "Savings rate",
     "kpiPer": "{stat} per {unit}",
     "kpiCount": "Count ({unit})",
-    "vsPrevious": "Previous period: {value}",
     "shareTitle": "Share by {group}",
     "boxTitle": "Spread by {group}",
     "boxByWeekday": "Weekday",
     "boxOutliers": "Outliers",
-    "kdeTitle": "Distribution",
-    "kdeHint": "How common each amount is (per {unit}); the line marks the median",
-    "kdeBelow": "{share} of values at or below",
-    "kdeTooFew": "Too few values for a distribution.",
     "boxActiveDays": "Days with entries",
     "boxOutOf": "{n} of {of}",
     "groupLabel": "Grouped by",
@@ -541,8 +542,6 @@
       "category": "category",
       "tag": "tag"
     },
-    "boxHintUnit": "One value per {unit} · box = middle half, bar = median, dots = outliers",
-    "boxHintDays": "Daily totals, on days with entries · box = middle half, bar = median, dots = outliers",
     "periodStart": "{unit} (start)",
     "csvEntries": "Entries",
     "periodLabel": "Period",
@@ -550,12 +549,6 @@
     "domainSaving": "Savings",
     "saved": "Saved",
     "groupSavingTargets": "Savings targets",
-    "unitBill": {
-      "expense": "Bill",
-      "income": "Payment",
-      "saving": "Booking",
-      "both": "Bill / payment"
-    },
     "byCounterpartyIn": {
       "expense": "Supplier",
       "income": "Source",
@@ -567,7 +560,38 @@
       "both": "supplier / source"
     },
     "byTarget": "Savings target",
-    "groupTarget": "savings target"
+    "groupTarget": "savings target",
+    "quarterLabel": "Q{quarter} {year}",
+    "prevYear": "Previous year",
+    "nextYear": "Next year",
+    "perUnitAverage": "Avg. per {unit}",
+    "tableLevelLabel": "Table view",
+    "tableLevel": {
+      "item": "Line items",
+      "bill": {
+        "expense": "Bills",
+        "income": "Payments",
+        "saving": "Bookings",
+        "both": "Bills / payments"
+      },
+      "period": "per {unit}"
+    },
+    "vsReference": "{reference}: {value}",
+    "reference": {
+      "month": "{metric}, {count, plural, one {last month} other {last # months}}",
+      "quarter": "{metric}, {count, plural, one {last quarter} other {last # quarters}}",
+      "year": "{metric}, {count, plural, one {last year} other {last # years}}",
+      "range": "Previous period"
+    },
+    "referenceMetric": {
+      "MEDIAN": "Median",
+      "MEAN": "Mean"
+    },
+    "changeTitle": "Change by {group}",
+    "changeNoReference": "No earlier periods to compare with.",
+    "changeNone": "No difference from the baseline.",
+    "changeNow": "Current",
+    "changeDelta": "Difference"
   },
   "tags": {
     "title": "Tags",

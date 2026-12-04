@@ -4,7 +4,7 @@ import {bucketTotals} from "@/features/insights/stats";
 import {resolveWindow, spanFor} from "@/features/insights/window";
 import {getActiveWorkspaceId, getAnalysisStart} from "@/features/settings/db/appSettings";
 import {
-  isPeriodUnit,
+  parseTableLevel,
   sortPeriodRows,
   sortTableRows,
   TABLE_SORT_KEYS,
@@ -14,8 +14,8 @@ import {
   type TableSortKey,
 } from "@/features/insights/table";
 
-// All table rows for a request's query string (page filters + unit + sortBy / sortDir), shared by the
-// paged rows route and the CSV export so both list exactly the same thing.
+// All table rows for a request's query string (page filters + unit + the table's level + sortBy /
+// sortDir), shared by the paged rows route and the CSV export so both list exactly the same thing.
 export async function loadTableRows(params: URLSearchParams): Promise<TableRows> {
   const query = parseInsightsQuery(params);
   const rawSortBy = params.get("sortBy");
@@ -24,11 +24,12 @@ export async function loadTableRows(params: URLSearchParams): Promise<TableRows>
 
   const window = resolveWindow(query.window);
   const rows = await getInsightsRows(query, window, await getActiveWorkspaceId());
-  const unit = query.unit;
-  if (!isPeriodUnit(unit)) {
-    return {mode: "entries", rows: sortTableRows(toTableRows(rows, unit), sortBy, sortDir)};
+  const level = parseTableLevel(params.get("level"), query.domain);
+  if (level !== "period") {
+    return {mode: "entries", rows: sortTableRows(toTableRows(rows, level), sortBy, sortDir)};
   }
 
+  const unit = query.unit;
   const span = spanFor(window, rows, await getAnalysisStart());
   const totalsOf = (domain: InsightsSeries) => bucketTotals(rows.filter((row) => row.domain === domain), unit, span);
   // Counting = summing a 1 per row over the same buckets.

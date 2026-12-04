@@ -4,13 +4,15 @@ import {useFormatter, useTranslations} from "next-intl";
 import {Button, ListBox, Popover, RangeCalendar} from "@heroui/react";
 import {parseDate} from "@internationalized/date";
 import {LuChevronDown, LuChevronLeft, LuChevronRight, LuRotateCcw} from "react-icons/lu";
-import {BUDGET_PERIOD_TYPES, monthKey, parseMonthAnchor, type BudgetPeriodType} from "@/features/budget/period";
-import type {InsightsWindow} from "@/features/insights/params";
-import {resolveWindow, stepAnchor} from "@/features/insights/window";
+import {parseMonthAnchor} from "@/features/budget/period";
+import {addDays, dateKey, utcDate} from "@/features/expense/shared/db/cumulativeChart";
+import {WINDOW_TYPES, type InsightsWindow, type WindowType} from "@/features/insights/params";
+import {anchorParam, isCalendarWindow, resolveWindow, stepAnchor} from "@/features/insights/window";
 
-// `‹ [ Monatlich · Oktober 2026 ▾ ] ›` — one control for the budget-style period. The popover lists
-// the period types as rows; a specific month adds a month grid, a range an inline calendar. The
-// arrows step the month anchor (?at) by one period and disappear for range / all time.
+// `‹ [ Monat · Oktober 2026 ▾ ] ›` — one control for the time window. The popover lists the window
+// types as rows; month / quarter / year add a year switcher below them, with a month or quarter grid
+// under it, and a range adds an inline calendar. The arrows step by one month / quarter / year and
+// disappear for all time / range.
 export default function InsightsPeriodPicker({
   window,
   onChange,
@@ -19,43 +21,48 @@ export default function InsightsPeriodPicker({
   onChange: (patch: Record<string, string | null>) => void;
 }) {
   const t = useTranslations("insights");
-  const tBudget = useTranslations("budget");
   const tNav = useTranslations("periodNavigator");
   const format = useFormatter();
 
-  const typeLabels: Record<BudgetPeriodType, string> = {
-    MONTHLY: tBudget("periodMonthly"),
-    QUARTERLY: tBudget("periodQuarterly"),
-    YEARLY: tBudget("periodYearly"),
-    MONTH_OF_YEAR: t("periodMonthOfYear"),
-    RANGE: tBudget("periodRange"),
-    OPEN: tBudget("allTime"),
-  };
-
   const anchor = parseMonthAnchor(window.anchor);
   const year = anchor.getUTCFullYear();
-  const monthName = (month: number, style: "long" | "short" = "long") =>
-    format.dateTime(new Date(Date.UTC(2000, month - 1, 1)), {month: style, timeZone: "UTC"});
+  const month = anchor.getUTCMonth(); // 0–11
+  const quarter = Math.floor(month / 3); // 0–3
+  const monthName = (m: number, style: "long" | "short") =>
+    format.dateTime(new Date(Date.UTC(2000, m, 1)), {month: style, timeZone: "UTC"});
 
   const now = new Date();
   const resolved = resolveWindow(window);
-  const steps = window.periodType !== "RANGE" && window.periodType !== "OPEN";
+  const steps = isCalendarWindow(window.type);
   const isCurrent = !steps || (resolved.start != null && resolved.end != null && resolved.start <= now && now < resolved.end);
 
-  const value = {
-    MONTHLY: format.dateTime(anchor, {month: "long", year: "numeric", timeZone: "UTC"}),
-    QUARTERLY: tBudget("quarterLabel", {quarter: Math.floor(anchor.getUTCMonth() / 3) + 1, year}),
-    YEARLY: String(year),
-    MONTH_OF_YEAR: `${monthName(window.month)} ${year}`,
-    RANGE: window.from && window.to
+  const value: Record<WindowType, string> = {
+    month: format.dateTime(anchor, {month: "long", year: "numeric", timeZone: "UTC"}),
+    quarter: t("quarterLabel", {quarter: quarter + 1, year}),
+    year: String(year),
+    all: t("allTimeValue"),
+    range: window.from && window.to
       ? format.dateTimeRange(new Date(window.from), new Date(window.to), {dateStyle: "medium", timeZone: "UTC"})
       : t("windowPickRange"),
-    OPEN: t("allTimeValue"),
-  }[window.periodType];
+  };
+
+  // Moves the anchor; the current period drops ?at.
+  const pick = (date: Date) => onChange({at: anchorParam(window.type, date, now)});
 
   function step(delta: -1 | 1) {
     const next = stepAnchor(window, delta);
-    onChange({at: next === monthKey(now) ? null : next});
+    if (next) pick(parseMonthAnchor(next));
+  }
+
+  // The anchor (?at) stays, so the year and month / quarter carry over between month, quarter and
+  // year, even via all time. A range starts as the period shown before, so it only needs adjusting.
+  function pickType(next: WindowType) {
+    const patch: Record<string, string | null> = {p: next === "month" ? null : next, m: null};
+    if (next === "range" && !(window.from && window.to) && resolved.start && resolved.end) {
+      patch.from = dateKey(resolved.start);
+      patch.to = dateKey(addDays(resolved.end, -1));
+    }
+    onChange(patch);
   }
 
   const range = window.from && window.to ? {start: parseDate(window.from), end: parseDate(window.to)} : null;
@@ -70,8 +77,8 @@ export default function InsightsPeriodPicker({
       <Popover>
         <Button variant="tertiary" size="sm" className="min-w-44 justify-between gap-2">
           <span className="flex min-w-0 items-baseline gap-1.5">
-            <span className="hidden text-xs text-muted sm:inline">{typeLabels[window.periodType]}</span>
-            <span className="truncate font-medium">{value}</span>
+            {window.type !== "all" ? <span className="hidden text-xs text-muted sm:inline">{t(`window.${window.type}`)}</span> : null}
+            <span className="truncate font-medium">{value[window.type]}</span>
           </span>
           <LuChevronDown className="size-4 shrink-0 text-muted"/>
         </Button>
@@ -81,39 +88,58 @@ export default function InsightsPeriodPicker({
               aria-label={t("windowLabel")}
               selectionMode="single"
               disallowEmptySelection
-              selectedKeys={new Set([window.periodType])}
+              selectedKeys={new Set([window.type])}
               onSelectionChange={(keys) => {
-                const next = [...(keys as Set<string>)][0];
-                if (next && next !== window.periodType) onChange({p: next === "MONTHLY" ? null : next, at: null, m: null});
+                const next = [...(keys as Set<string>)][0] as WindowType | undefined;
+                if (next && next !== window.type) pickType(next);
               }}
             >
-              {BUDGET_PERIOD_TYPES.map((type) => (
-                <ListBox.Item key={type} id={type} textValue={typeLabels[type]}>
-                  {typeLabels[type]}
+              {WINDOW_TYPES.map((type) => (
+                <ListBox.Item key={type} id={type} textValue={t(`window.${type}`)}>
+                  {t(`window.${type}`)}
                   <ListBox.ItemIndicator/>
                 </ListBox.Item>
               ))}
             </ListBox>
 
-            {window.periodType === "MONTH_OF_YEAR" ? (
-              <div className="grid grid-cols-4 gap-1 border-t border-[var(--border)] pt-2">
-                {Array.from({length: 12}, (_, i) => i + 1).map((month) => (
-                  <Button
-                    key={month}
-                    size="sm"
-                    variant={window.month === month ? "secondary" : "ghost"}
-                    onPress={() => onChange({m: String(month)})}
-                  >
-                    {monthName(month, "short")}
+            {steps ? (
+              <div className="flex flex-col gap-2 border-t border-[var(--border)] pt-2">
+                <div className="flex items-center justify-between">
+                  <Button variant="ghost" size="sm" isIconOnly aria-label={t("prevYear")} onPress={() => pick(utcDate(year - 1, month, 1))}>
+                    <LuChevronLeft className="size-4"/>
                   </Button>
-                ))}
+                  <span className="text-sm font-medium tabular-nums">{year}</span>
+                  <Button variant="ghost" size="sm" isIconOnly aria-label={t("nextYear")} onPress={() => pick(utcDate(year + 1, month, 1))}>
+                    <LuChevronRight className="size-4"/>
+                  </Button>
+                </div>
+
+                {window.type === "month" ? (
+                  <div className="grid grid-cols-4 gap-1">
+                    {Array.from({length: 12}, (_, m) => (
+                      <Button key={m} size="sm" variant={m === month ? "secondary" : "ghost"} aria-label={monthName(m, "long")} onPress={() => pick(utcDate(year, m, 1))}>
+                        {monthName(m, "short")}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
+
+                {window.type === "quarter" ? (
+                  <div className="grid grid-cols-4 gap-1">
+                    {Array.from({length: 4}, (_, q) => (
+                      <Button key={q} size="sm" variant={q === quarter ? "secondary" : "ghost"} onPress={() => pick(utcDate(year, q * 3, 1))}>
+                        {`Q${q + 1}`}
+                      </Button>
+                    ))}
+                  </div>
+                ) : null}
               </div>
             ) : null}
 
-            {window.periodType === "RANGE" ? (
+            {window.type === "range" ? (
               <div className="border-t border-[var(--border)] pt-2">
                 <RangeCalendar
-                  aria-label={tBudget("periodRange")}
+                  aria-label={t("window.range")}
                   value={range}
                   onChange={(next) => next && onChange({from: next.start.toString(), to: next.end.toString()})}
                 >

@@ -7,8 +7,8 @@ import {SERIES_LABEL_KEYS} from "@/features/insights/colors";
 import {dimensionKey} from "@/features/insights/labels";
 import type {InsightsTableRow, PeriodRow} from "@/features/insights/table";
 
-// CSV of exactly what the entry table lists (same filters, unit and sort): entries, or one row per
-// day / week / month. Semicolon-separated with
+// CSV of exactly what the entry table lists (same filters, level, unit and sort): entries, or one row
+// per day / week / month / quarter / year. Semicolon-separated with
 // a UTF-8 BOM so Excel opens it directly in a German locale; ISO dates; plain numbers with the
 // locale's decimal separator.
 

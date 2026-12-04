@@ -4,30 +4,31 @@ import {useFormatter, useTranslations} from "next-intl";
 import {Card} from "@heroui/react";
 import {Bar, BarChart, CartesianGrid, Tooltip, XAxis, YAxis} from "recharts";
 import {isoWeek} from "@/features/expense/shared/db/cumulativeChart";
-import type {TimeUnit} from "@/features/insights/stats";
 import {SERIES_LABEL_KEYS, seriesColor} from "@/features/insights/colors";
-import type {InsightsSeries} from "@/features/insights/params";
+import type {InsightsSeries, StatUnit} from "@/features/insights/params";
 
 export type TimePoint = {key: string} & Partial<Record<InsightsSeries, number>>;
 
-// Totals per day / week / month / year across the period.
+// Totals per day / week / month / quarter / year (the page-wide ?u) across the period. Keys are each
+// bucket's first day.
 export default function InsightsTimeChart({points, unit, series}: {
   points: TimePoint[];
-  unit: TimeUnit;
+  unit: StatUnit;
   series: InsightsSeries[];
 }) {
   const format = useFormatter();
   const t = useTranslations("insights");
 
   function label(key: string): string {
-    if (unit === "year") return key;
-    if (unit === "month") return format.dateTime(new Date(`${key}-01T00:00:00Z`), {month: "short", year: "2-digit", timeZone: "UTC"});
     const date = new Date(`${key}T00:00:00Z`);
+    if (unit === "year") return key.slice(0, 4);
+    if (unit === "quarter") return t("quarterLabel", {quarter: Math.floor(date.getUTCMonth() / 3) + 1, year: key.slice(0, 4)});
+    if (unit === "month") return format.dateTime(date, {month: "short", year: "2-digit", timeZone: "UTC"});
     if (unit === "week") return t("weekLabel", {week: isoWeek(date)});
     return format.dateTime(date, {day: "2-digit", month: "2-digit", timeZone: "UTC"});
   }
 
-  const meta = (key: InsightsSeries) => ({name: t(SERIES_LABEL_KEYS[key]), color: seriesColor(key, series.length)});
+  const meta = (key: InsightsSeries) => ({name: t(SERIES_LABEL_KEYS[key]), color: seriesColor(key)});
 
   return (
     <Card className="flex h-full min-h-0 flex-col">

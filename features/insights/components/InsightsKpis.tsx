@@ -3,8 +3,9 @@ import {Card, Chip} from "@heroui/react";
 import {FiArrowDown, FiArrowUp} from "react-icons/fi";
 import type {InsightsRow} from "@/features/insights/db/insightsRows";
 import type {InsightsDomain, InsightsSeries, StatUnit} from "@/features/insights/params";
-import {computeStats, samplesFor} from "@/features/insights/stats";
-import {unitKey} from "@/features/insights/labels";
+import {computeStats, samplesFor, type Reference} from "@/features/insights/stats";
+import {baselineOf} from "@/features/expense/shared/db/cumulativeChart";
+import type {BaselineMetric} from "@/features/settings/lookback";
 
 type Tile = {
   key: string;
@@ -18,49 +19,54 @@ type Tile = {
 
 type Span = {start: Date; end: Date};
 
-// The headline strip, each tile with its change against the same stretch of the previous period.
-// One domain → sum / mean / median / count over the stats unit; all → income / expenses / saved
-// (income − expenses) / savings rate (saved / income), as on the dashboard.
-export default async function InsightsKpis({rows, previousRows, domain, unit, span, previousSpan}: {
+// The headline strip, each tile with its change against the baseline: the median / mean (settings)
+// of the same tile over the reference periods (see referenceSpans). One domain → sum / mean / median /
+// count over the stats unit; all → income / expenses / saved (income − expenses) / savings rate
+// (saved / income), as on the dashboard.
+export default async function InsightsKpis({rows, references, metric, referenceLabel, domain, unit, span}: {
   rows: InsightsRow[];
-  previousRows: InsightsRow[] | null;
+  references: Reference[];
+  metric: BaselineMetric;
+  referenceLabel: string | null;
   domain: InsightsDomain;
   unit: StatUnit;
   span: Span;
-  previousSpan: Span | null;
 }) {
   const t = await getTranslations("insights");
   const format = await getFormatter();
 
-  const sumOf = (list: InsightsRow[] | null, d: InsightsSeries) =>
-    list == null ? null : list.filter((row) => row.domain === d).reduce((sum, row) => sum + row.amount, 0);
+  const sumOf = (list: InsightsRow[], d: InsightsSeries) => list.filter((row) => row.domain === d).reduce((sum, row) => sum + row.amount, 0);
+  // A tile's baseline: its value in each reference period, reduced by the setting's metric.
+  const baseline = (value: (reference: Reference) => number | null) =>
+    baselineOf(references.map(value).filter((v): v is number => v != null), metric);
 
   let tiles: Tile[];
   if (domain === "both") {
-    const exp = sumOf(rows, "expense") ?? 0;
-    const inc = sumOf(rows, "income") ?? 0;
-    const pExp = sumOf(previousRows, "expense");
-    const pInc = sumOf(previousRows, "income");
-    const rate = (i: number | null, e: number | null) => (i != null && e != null && i > 0 ? (i - e) / i : null);
+    const exp = sumOf(rows, "expense");
+    const inc = sumOf(rows, "income");
+    const rate = (i: number, e: number) => (i > 0 ? (i - e) / i : null);
+    const ref = (list: InsightsRow[]) => ({inc: sumOf(list, "income"), exp: sumOf(list, "expense")});
     // Same four as the dashboard: Gespart is everything not spent (booked savings and Überschuss).
     tiles = [
-      {key: "inc", label: t("domainIncome"), value: inc, previous: pInc, kind: "currency", higherIsBetter: true},
-      {key: "exp", label: t("domainExpense"), value: exp, previous: pExp, kind: "currency", higherIsBetter: false},
-      {key: "sav", label: t("saved"), value: inc - exp, previous: pInc != null && pExp != null ? pInc - pExp : null, kind: "currency", higherIsBetter: true},
-      {key: "rate", label: t("savingsRate"), value: rate(inc, exp), previous: rate(pInc, pExp), kind: "percent", higherIsBetter: true},
+      {key: "inc", label: t("domainIncome"), value: inc, previous: baseline((r) => ref(r.rows).inc), kind: "currency", higherIsBetter: true},
+      {key: "exp", label: t("domainExpense"), value: exp, previous: baseline((r) => ref(r.rows).exp), kind: "currency", higherIsBetter: false},
+      {key: "sav", label: t("saved"), value: inc - exp, previous: baseline((r) => ref(r.rows).inc - ref(r.rows).exp), kind: "currency", higherIsBetter: true},
+      {key: "rate", label: t("savingsRate"), value: rate(inc, exp), previous: baseline((r) => rate(ref(r.rows).inc, ref(r.rows).exp)), kind: "percent", higherIsBetter: true},
     ];
   } else {
     const d = domain;
     const mine = (list: InsightsRow[]) => list.filter((row) => row.domain === d);
     const now = computeStats(samplesFor(mine(rows), unit, span));
-    const before = previousRows && previousSpan ? computeStats(samplesFor(mine(previousRows), unit, previousSpan)) : null;
+    const before = references.map((r) => computeStats(samplesFor(mine(r.rows), unit, r.span)));
     const better = d !== "expense";
-    const per = t(unitKey(unit, domain));
+    const per = t(`unit.${unit}`);
+    const base = (key: "sum" | "mean" | "median" | "count") =>
+      baselineOf(before.map((stats) => stats[key]).filter((v): v is number => v != null), metric);
     tiles = [
-      {key: "sum", label: t("stat.sum"), value: now.sum, previous: before?.sum ?? null, kind: "currency", higherIsBetter: better},
-      {key: "mean", label: t("kpiPer", {stat: t("stat.mean"), unit: per}), value: now.mean, previous: before?.mean ?? null, kind: "currency", higherIsBetter: better},
-      {key: "median", label: t("kpiPer", {stat: t("stat.median"), unit: per}), value: now.median, previous: before?.median ?? null, kind: "currency", higherIsBetter: better},
-      {key: "count", label: t("kpiCount", {unit: per}), value: now.count, previous: before?.count ?? null, kind: "count", higherIsBetter: better},
+      {key: "sum", label: t("stat.sum"), value: now.sum, previous: base("sum"), kind: "currency", higherIsBetter: better},
+      {key: "mean", label: t("kpiPer", {stat: t("stat.mean"), unit: per}), value: now.mean, previous: base("mean"), kind: "currency", higherIsBetter: better},
+      {key: "median", label: t("kpiPer", {stat: t("stat.median"), unit: per}), value: now.median, previous: base("median"), kind: "currency", higherIsBetter: better},
+      {key: "count", label: t("kpiCount", {unit: per}), value: now.count, previous: base("count"), kind: "count", higherIsBetter: better},
     ];
   }
 
@@ -96,7 +102,7 @@ export default async function InsightsKpis({rows, previousRows, domain, unit, sp
                   color={color}
                   size="sm"
                   className="shrink-0"
-                  title={t("vsPrevious", {value: show(tile, tile.previous)})}
+                  title={referenceLabel ? t("vsReference", {reference: referenceLabel, value: show(tile, tile.previous)}) : undefined}
                 >
                   {isUp ? <FiArrowUp/> : <FiArrowDown/>}
                   <Chip.Label>

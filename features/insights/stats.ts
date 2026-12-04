@@ -1,4 +1,5 @@
-import {addDays, dateKey, utcDate} from "@/features/expense/shared/db/cumulativeChart";
+import {addDays, baselineOf, dateKey, utcDate} from "@/features/expense/shared/db/cumulativeChart";
+import type {BaselineMetric} from "@/features/settings/lookback";
 import type {InsightsRow} from "@/features/insights/db/insightsRows";
 import type {BreakdownDimension, StatKey, StatUnit} from "@/features/insights/params";
 
@@ -42,32 +43,34 @@ function weekStart(date: Date): Date {
   return addDays(date, -((date.getUTCDay() + 6) % 7));
 }
 
-export type TimeUnit = "day" | "week" | "month" | "year";
-
-function bucketKey(day: string, unit: TimeUnit): string {
-  if (unit === "day") return day;
-  if (unit === "year") return day.slice(0, 4);
-  if (unit === "month") return day.slice(0, 7);
-  return dateKey(weekStart(new Date(`${day}T00:00:00Z`)));
-}
-
-function bucketStart(date: Date, unit: TimeUnit): Date {
+function bucketStart(date: Date, unit: StatUnit): Date {
+  const year = date.getUTCFullYear();
   if (unit === "week") return weekStart(date);
-  if (unit === "month") return utcDate(date.getUTCFullYear(), date.getUTCMonth(), 1);
-  if (unit === "year") return utcDate(date.getUTCFullYear(), 0, 1);
+  if (unit === "month") return utcDate(year, date.getUTCMonth(), 1);
+  if (unit === "quarter") return utcDate(year, Math.floor(date.getUTCMonth() / 3) * 3, 1);
+  if (unit === "year") return utcDate(year, 0, 1);
   return date;
 }
 
-function nextBucket(date: Date, unit: TimeUnit): Date {
+// A bucket's key is its first day (yyyy-mm-dd), whatever the unit.
+function bucketKey(day: string, unit: StatUnit): string {
+  if (unit === "day") return day;
+  if (unit === "month") return `${day.slice(0, 7)}-01`;
+  if (unit === "year") return `${day.slice(0, 4)}-01-01`;
+  return dateKey(bucketStart(new Date(`${day}T00:00:00Z`), unit));
+}
+
+function nextBucket(date: Date, unit: StatUnit): Date {
   if (unit === "day") return addDays(date, 1);
   if (unit === "week") return addDays(date, 7);
   if (unit === "month") return utcDate(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  if (unit === "quarter") return utcDate(date.getUTCFullYear(), date.getUTCMonth() + 3, 1);
   return utcDate(date.getUTCFullYear() + 1, 0, 1);
 }
 
-// Totals per bucket for every bucket touching [start, end), in order; empty buckets are 0. Keys are
-// the bucket's first day (yyyy-mm-dd) for day/week, yyyy-mm for month, yyyy for year.
-export function bucketTotals(rows: InsightsRow[], unit: TimeUnit, span: {start: Date; end: Date}): Map<string, number> {
+// Totals per bucket for every bucket touching [start, end), in order, keyed by the bucket's first
+// day; empty buckets are 0.
+export function bucketTotals(rows: InsightsRow[], unit: StatUnit, span: {start: Date; end: Date}): Map<string, number> {
   const totals = new Map<string, number>();
   for (let cursor = bucketStart(span.start, unit); cursor < span.end; cursor = nextBucket(cursor, unit)) {
     totals.set(bucketKey(dateKey(cursor), unit), 0);
@@ -79,27 +82,8 @@ export function bucketTotals(rows: InsightsRow[], unit: TimeUnit, span: {start: 
   return totals;
 }
 
-// The chart's bucket size for a span: about 6–40 bars.
-export function chartUnitFor(span: {start: Date; end: Date}): TimeUnit {
-  const days = (span.end.getTime() - span.start.getTime()) / 86_400_000;
-  if (days <= 31) return "day";
-  if (days <= 190) return "week";
-  if (days <= 366 * 4) return "month";
-  return "year";
-}
-
-// Turns rows into the samples for `unit`. `span` bounds the zero-filled time buckets.
+// The samples for `unit`: one total per bucket of the span, empty ones as 0.
 export function samplesFor(rows: InsightsRow[], unit: StatUnit, span: {start: Date; end: Date}): number[] {
-  if (unit === "item") return rows.map((row) => row.amount);
-  if (unit === "bill") {
-    const bills = new Map<number, number>();
-    const others: number[] = [];
-    for (const row of rows) {
-      if (row.billId == null) others.push(row.amount);
-      else bills.set(row.billId, (bills.get(row.billId) ?? 0) + row.amount);
-    }
-    return [...bills.values(), ...others];
-  }
   return [...bucketTotals(rows, unit, span).values()];
 }
 
@@ -150,6 +134,64 @@ export function breakdown(rows: InsightsRow[], by: BreakdownDimension, weekdayNa
   }));
 }
 
+// One period the baseline is built from: the stretch it covers and its rows.
+export type Reference = {span: {start: Date; end: Date}; rows: InsightsRow[]};
+
+// Splits rows fetched for all reference periods into one Reference per stretch. Like the dashboard's
+// Ø line, a period only counts once it overlaps the data (the earliest row): weeks before the first
+// entry are not zeros.
+export function referencesFrom(
+  spans: {period: {start: Date; end: Date}; stretch: {start: Date; end: Date}}[],
+  rows: InsightsRow[],
+  earliest: string | null,
+): Reference[] {
+  if (earliest == null) return [];
+  const dataStart = new Date(`${earliest}T00:00:00Z`);
+  return spans
+    .filter(({period}) => period.end > dataStart)
+    .map(({stretch}) => {
+      const from = dateKey(stretch.start);
+      const to = dateKey(stretch.end);
+      return {span: stretch, rows: rows.filter((row) => row.date >= from && row.date < to)};
+    });
+}
+
+export type ChangeRow = {label: string; now: number; baseline: number; delta: number; isOther: boolean; isUntagged: boolean};
+
+// How each group's total compares with its baseline (the median / mean of its totals over the
+// reference periods, 0 where it had none), the biggest differences first (weekdays in calendar
+// order), folded to `max` plus "Other". Groups on their baseline are dropped.
+export function changeByGroup(
+  rows: InsightsRow[],
+  references: InsightsRow[][],
+  by: BreakdownDimension,
+  weekdayNames: string[],
+  metric: BaselineMetric,
+  max = 8,
+): ChangeRow[] {
+  const totals = (list: InsightsRow[]) => new Map([...groupRows(list, by, weekdayNames)].map(([key, group]) => [key, sumOf(group)]));
+  const now = totals(rows);
+  const before = references.map(totals);
+  const groups = [...new Set([...now.keys(), ...before.flatMap((map) => [...map.keys()])])]
+    .map((key) => ({key, now: now.get(key) ?? 0, baseline: baselineOf(before.map((map) => map.get(key) ?? 0), metric) ?? 0}))
+    .filter((group) => Math.abs(group.now - group.baseline) >= 0.005);
+  if (by === "weekday") groups.sort((a, b) => weekdayNames.indexOf(a.key) - weekdayNames.indexOf(b.key));
+  else groups.sort((a, b) => Math.abs(b.now - b.baseline) - Math.abs(a.now - a.baseline));
+  const kept = by === "weekday" || groups.length <= max + 1 ? groups : groups.slice(0, max);
+  const rest = groups.slice(kept.length);
+  if (rest.length) {
+    kept.push({key: OTHER, now: rest.reduce((s, g) => s + g.now, 0), baseline: rest.reduce((s, g) => s + g.baseline, 0)});
+  }
+  return kept.map((group) => ({
+    label: group.key === UNTAGGED || group.key === OTHER ? "" : group.key,
+    now: group.now,
+    baseline: group.baseline,
+    delta: group.now - group.baseline,
+    isOther: group.key === OTHER,
+    isUntagged: group.key === UNTAGGED,
+  }));
+}
+
 export type BoxStats = {
   label: string;
   n: number;
@@ -184,17 +226,16 @@ export function boxFrom(label: string, values: number[]): BoxStats {
   };
 }
 
-// The box samples of one group, in the page's stats unit: line amounts, bill totals, or the totals
-// of the days / weeks / months that HAVE entries for this group (with sparse spending the empty ones
-// would pin every median to 0). Only positive values — refunds have no place on a spend spread.
+// The box samples of one group: the totals of the buckets that HAVE entries for this group (with
+// sparse spending the empty ones would pin every median to 0). Only positive values — refunds have no
+// place on a spend spread.
 function groupSamples(rows: InsightsRow[], unit: StatUnit, span: {start: Date; end: Date}): number[] {
-  const samples = unit === "item" || unit === "bill" ? samplesFor(rows, unit, span) : [...bucketTotals(rows, unit, span).values()];
-  return samples.filter((value) => value > 0);
+  return samplesFor(rows, unit, span).filter((value) => value > 0);
 }
 
-// One box per group (the `groups` biggest by total; weekdays in calendar order). Week / month units
-// make no sense inside a weekday, so weekdays then fall back to daily totals; `outOf` keeps how many
-// of that weekday the span has.
+// One box per group (the `groups` biggest by total; weekdays in calendar order). Units above a day
+// make no sense inside a weekday, so weekdays always use daily totals; `outOf` keeps how many of
+// that weekday the span has.
 export function boxesFor(
   rows: InsightsRow[],
   by: BreakdownDimension,
@@ -205,17 +246,13 @@ export function boxesFor(
 ): BoxStats[] {
   const grouped = [...groupRows(rows, by, weekdayNames).entries()].filter(([key]) => key !== UNTAGGED);
   if (by === "weekday") {
-    const weekdayUnit: StatUnit = unit === "week" || unit === "month" ? "day" : unit;
     const daysPerWeekday = Array(7).fill(0);
     for (let day = span.start; day < span.end; day = addDays(day, 1)) daysPerWeekday[(day.getUTCDay() + 6) % 7] += 1;
     return grouped
       .sort((a, b) => weekdayNames.indexOf(a[0]) - weekdayNames.indexOf(b[0]))
-      .map(([key, list]) => ({values: groupSamples(list, weekdayUnit, span), key}))
+      .map(([key, list]) => ({values: groupSamples(list, "day", span), key}))
       .filter(({values}) => values.length)
-      .map(({key, values}) => ({
-        ...boxFrom(key, values),
-        ...(weekdayUnit === "day" ? {outOf: daysPerWeekday[weekdayNames.indexOf(key)]} : {}),
-      }));
+      .map(({key, values}) => ({...boxFrom(key, values), outOf: daysPerWeekday[weekdayNames.indexOf(key)]}));
   }
   return grouped
     .sort((a, b) => sumOf(b[1]) - sumOf(a[1]))
@@ -223,41 +260,4 @@ export function boxesFor(
     .map(([key, list]) => ({key, values: groupSamples(list, unit, span)}))
     .filter(({values}) => values.length)
     .map(({key, values}) => boxFrom(key, values));
-}
-
-export type KdePoint = {x: number; densities: number[]; below: number[]}; // below = share of values ≤ x
-
-// Gaussian kernel density estimate for one or more sample sets on a shared grid (Silverman's rule
-// for the bandwidth), so the curves can be overlaid. Densities are per euro; only their shape matters.
-export function kde(sets: number[][], points = 120): KdePoint[] {
-  const usable = sets.map((set) => (set.length > 1 ? set : []));
-  const all = usable.flat();
-  if (all.length < 2) return [];
-  const bandwidths = usable.map((set) => {
-    if (set.length < 2) return 0;
-    const sorted = [...set].sort((a, b) => a - b);
-    const mean = set.reduce((sum, v) => sum + v, 0) / set.length;
-    const sd = Math.sqrt(set.reduce((sum, v) => sum + (v - mean) ** 2, 0) / (set.length - 1));
-    const iqr = quantile(sorted, 0.75) - quantile(sorted, 0.25);
-    const spread = Math.min(sd, iqr / 1.34) || sd || Math.abs(mean) || 1;
-    return 0.9 * spread * set.length ** -0.2;
-  });
-  const pad = 2 * Math.max(...bandwidths);
-  const lo = Math.max(Math.min(...all) - pad, Math.min(0, ...all));
-  const hi = Math.max(...all) + pad;
-  const step = (hi - lo) / (points - 1);
-  const sortedSets = usable.map((set) => [...set].sort((a, b) => a - b));
-  return Array.from({length: points}, (_, i) => {
-    const x = lo + i * step;
-    return {
-      x,
-      below: sortedSets.map((set) => (set.length ? set.filter((v) => v <= x).length / set.length : 0)),
-      densities: usable.map((set, s) => {
-        const h = bandwidths[s];
-        if (!h) return 0;
-        const sum = set.reduce((acc, v) => acc + Math.exp(-0.5 * ((x - v) / h) ** 2), 0);
-        return sum / (set.length * h * Math.sqrt(2 * Math.PI));
-      }),
-    };
-  });
 }
