@@ -9,6 +9,7 @@ import {
   buildYearView,
   dateKey,
   earliestDay,
+  projectionEnd,
   type ChartMode,
   utcDate,
 } from "@/features/expense/shared/db/cumulativeChart";
@@ -99,7 +100,8 @@ export async function getFixedIncomeChartData(
 
   const now = new Date();
   const today = utcDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const projectionHorizon = utcDate(today.getUTCFullYear(), 11, 31);
+  // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
+  const projectUntil = projectionEnd(today, offset);
 
   const active = incomes.filter((income) => determineStatus(income) === "Active");
 
@@ -114,7 +116,7 @@ export async function getFixedIncomeChartData(
       forEachOccurrence(
         {startDate: income.startDate, endDate: income.endDate, frequency: income.frequency},
         income.startDate,
-        addDays(projectionHorizon, 1),
+        projectUntil,
         (occurrence) => {
           const key = dateKey(occurrence);
           const target = occurrence <= today ? totalsByDay : upcomingTotalsByDay;
