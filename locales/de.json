@@ -466,7 +466,13 @@
     "domainBoth": "Alle",
     "net": "Überschuss",
     "windowLabel": "Zeitraum",
-    "periodMonthOfYear": "Bestimmter Monat",
+    "window": {
+      "month": "Monat",
+      "quarter": "Quartal",
+      "year": "Jahr",
+      "all": "Gesamt",
+      "range": "Zeitraum"
+    },
     "windowPickRange": "Daten wählen",
     "groupIncomeCategories": "Einnahmekategorien",
     "groupIncomeSources": "Einnahmequellen",
@@ -475,10 +481,10 @@
     "noResults": "Für diese Filter gibt es in diesem Zeitraum keine Einträge.",
     "unitLabel": "Werte pro",
     "unit": {
-      "item": "Position",
       "day": "Tag",
       "week": "Woche",
       "month": "Monat",
+      "quarter": "Quartal",
       "year": "Jahr"
     },
     "stat": {
@@ -524,15 +530,10 @@
     "savingsRate": "Sparquote",
     "kpiPer": "{stat} pro {unit}",
     "kpiCount": "Anzahl ({unit})",
-    "vsPrevious": "Vorperiode: {value}",
     "shareTitle": "Anteile nach {group}",
     "boxTitle": "Streuung nach {group}",
     "boxByWeekday": "Wochentag",
     "boxOutliers": "Ausreißer",
-    "kdeTitle": "Verteilung",
-    "kdeHint": "Wie häufig welche Beträge vorkommen (pro {unit}); die Linie markiert den Median",
-    "kdeBelow": "{share} der Werte liegen darunter oder gleich",
-    "kdeTooFew": "Zu wenige Werte für eine Verteilung.",
     "boxActiveDays": "Tage mit Einträgen",
     "boxOutOf": "{n} von {of}",
     "groupLabel": "Gruppiert nach",
@@ -541,8 +542,6 @@
       "category": "Kategorie",
       "tag": "Tag"
     },
-    "boxHintUnit": "Ein Wert pro {unit} · Box = mittlere Hälfte, Strich = Median, Punkte = Ausreißer",
-    "boxHintDays": "Tagessummen, an Tagen mit Einträgen · Box = mittlere Hälfte, Strich = Median, Punkte = Ausreißer",
     "periodStart": "{unit} (Beginn)",
     "csvEntries": "Einträge",
     "periodLabel": "Zeitraum",
@@ -550,12 +549,6 @@
     "domainSaving": "Sparen",
     "saved": "Gespart",
     "groupSavingTargets": "Sparziele",
-    "unitBill": {
-      "expense": "Beleg",
-      "income": "Zahlung",
-      "saving": "Buchung",
-      "both": "Beleg / Zahlung"
-    },
     "byCounterpartyIn": {
       "expense": "Lieferant",
       "income": "Quelle",
@@ -567,7 +560,38 @@
       "both": "Lieferant / Quelle"
     },
     "byTarget": "Sparziel",
-    "groupTarget": "Sparziel"
+    "groupTarget": "Sparziel",
+    "quarterLabel": "Q{quarter} {year}",
+    "prevYear": "Vorheriges Jahr",
+    "nextYear": "Nächstes Jahr",
+    "perUnitAverage": "Ø pro {unit}",
+    "tableLevelLabel": "Tabellenansicht",
+    "tableLevel": {
+      "item": "Positionen",
+      "bill": {
+        "expense": "Belege",
+        "income": "Zahlungen",
+        "saving": "Buchungen",
+        "both": "Belege / Zahlungen"
+      },
+      "period": "pro {unit}"
+    },
+    "vsReference": "{reference}: {value}",
+    "reference": {
+      "month": "{metric}, {count, plural, one {letzter Monat} other {letzte # Monate}}",
+      "quarter": "{metric}, {count, plural, one {letztes Quartal} other {letzte # Quartale}}",
+      "year": "{metric}, {count, plural, one {letztes Jahr} other {letzte # Jahre}}",
+      "range": "Vorperiode"
+    },
+    "referenceMetric": {
+      "MEDIAN": "Median",
+      "MEAN": "Ø"
+    },
+    "changeTitle": "Veränderung nach {group}",
+    "changeNoReference": "Keine früheren Zeiträume zum Vergleichen.",
+    "changeNone": "Keine Abweichung von der Basislinie.",
+    "changeNow": "Aktuell",
+    "changeDelta": "Differenz"
   },
   "tags": {
     "title": "Tags",

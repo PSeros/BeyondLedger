@@ -1,15 +1,14 @@
 import type {InsightsSeries} from "@/features/insights/params";
 
-// Series colours: a single series is just "the data" and takes the app accent; red/green/blue only
-// appear when several series are shown side by side, where the colour carries meaning.
+// Series colours: one per domain, the same whether it is shown alone or beside the others.
 const DOMAIN_COLORS: Record<InsightsSeries, string> = {
   expense: "var(--danger)",
   income: "var(--success)",
   saving: "var(--accent)",
 };
 
-export function seriesColor(key: InsightsSeries, seriesCount: number): string {
-  return seriesCount > 1 ? DOMAIN_COLORS[key] : "var(--accent)";
+export function seriesColor(key: InsightsSeries): string {
+  return DOMAIN_COLORS[key];
 }
 
 // `insights.*` message key per series.

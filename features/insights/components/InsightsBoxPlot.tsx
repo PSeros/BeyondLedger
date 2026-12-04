@@ -6,7 +6,6 @@ import {Button, ButtonGroup, Card} from "@heroui/react";
 import type {BoxStats} from "@/features/insights/stats";
 import {SERIES_LABEL_KEYS, seriesColor} from "@/features/insights/colors";
 import {tooltipStyle} from "@/features/insights/components/InsightsDonut";
-import InsightsCardTitle from "@/features/insights/components/InsightsCardTitle";
 import type {InsightsSeries} from "@/features/insights/params";
 
 export type BoxPanel = {key: InsightsSeries; boxes: BoxStats[]};
@@ -23,14 +22,14 @@ function ticksFor(max: number): number[] {
 // Spread of the values (page-wide unit) per group (page-wide grouping, shared with the share card), as
 // vertical boxes on one axis. Box = middle half (Q1–Q3), bar = median, whiskers = the rest within
 // 1.5 × IQR, dots = outliers. Hover or focus a column for the exact numbers.
-export default function InsightsBoxPlot({panels, title, hint}: {panels: BoxPanel[]; title: string; hint: string}) {
+export default function InsightsBoxPlot({panels, title}: {panels: BoxPanel[]; title: string}) {
   const t = useTranslations("insights");
   const format = useFormatter();
   const [shown, setShown] = useState(0);
   const [hovered, setHovered] = useState<number | null>(null);
   const panel = panels[Math.min(shown, panels.length - 1)];
   const boxes = panel.boxes;
-  const color = seriesColor(panel.key, panels.length);
+  const color = seriesColor(panel.key);
 
   const ticks = ticksFor(Math.max(0, ...boxes.flatMap((box) => [box.max, ...box.outliers])));
   const top = ticks[ticks.length - 1] || 1;
@@ -42,7 +41,7 @@ export default function InsightsBoxPlot({panels, title, hint}: {panels: BoxPanel
   return (
     <Card className="flex h-full min-h-0 flex-col gap-3 p-4">
       <div className="flex flex-wrap items-start justify-between gap-2">
-        <InsightsCardTitle title={title} info={hint}/>
+        <p className="text-sm">{title}</p>
         <div className="flex flex-wrap items-center gap-2">
           {panels.length > 1 ? (
             <ButtonGroup size="sm">

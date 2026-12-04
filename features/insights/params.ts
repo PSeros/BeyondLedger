@@ -1,6 +1,6 @@
 // Type-only: budgetSmartMatch imports Prisma, and this module is also loaded on the client.
 import type {FacetGroup, FacetSelection} from "@/features/budget/db/budgetSmartMatch";
-import {BUDGET_PERIOD_TYPES, monthKey, parseMonthAnchor, type BudgetPeriodType} from "@/features/budget/period";
+import {monthKey, parseMonthAnchor} from "@/features/budget/period";
 
 // The Insights page state, all of it in the URL (shared by the page, the table/export API routes and,
 // later, saved views). Neutral module: no "use client", so Server Components get real values.
@@ -17,21 +17,55 @@ export type InsightsSeries = (typeof INSIGHTS_SERIES)[number];
 export const seriesOf = (domain: InsightsDomain): InsightsSeries[] =>
   domain === "both" ? [...INSIGHTS_SERIES] : [domain];
 
-// The time window mirrors budget periods: a period type (?p) resolved against a month anchor (?at,
-// stepped by the navigator), a month for MONTH_OF_YEAR (?m) and inclusive dates for RANGE (?from/?to).
+// The time window: one calendar month, quarter or year (picked as a year plus a month / quarter and
+// carried as a month anchor ?at inside it, stepped by the navigator), all time, or a date range
+// (?from/?to, inclusive).
+export const WINDOW_TYPES = ["month", "quarter", "year", "all", "range"] as const;
+export type WindowType = (typeof WINDOW_TYPES)[number];
+export const DEFAULT_WINDOW_TYPE: WindowType = "month";
+
+// Older links and saved views carry the budget period types.
+const LEGACY_WINDOW_TYPES: Record<string, WindowType> = {
+  MONTHLY: "month",
+  QUARTERLY: "quarter",
+  YEARLY: "year",
+  MONTH_OF_YEAR: "month",
+  RANGE: "range",
+  OPEN: "all",
+};
+
 export type InsightsWindow = {
-  periodType: BudgetPeriodType;
-  anchor: string; // YYYY-MM
-  month: number; // 1–12, MONTH_OF_YEAR only
+  type: WindowType;
+  anchor: string; // YYYY-MM, a month inside the month / quarter / year
   from: string | null;
   to: string | null;
 };
 
-// What one stats sample is: a line item, a whole bill (contract/income payments are their own
-// samples in both), or the total of one day / week / month of the window (empty ones count as 0).
-export const STAT_UNITS = ["item", "bill", "day", "week", "month"] as const;
+// What one value is: the total of one day / week / month / quarter / year of the window (empty ones
+// count as 0). Drives the time chart's bars, the share card's averages, the KPIs, the spread and the
+// distribution. Ordered small to large.
+export const STAT_UNITS = ["day", "week", "month", "quarter", "year"] as const;
 export type StatUnit = (typeof STAT_UNITS)[number];
-export const DEFAULT_STAT_UNIT: StatUnit = "bill";
+
+// A unit larger than the window would be one partial value, so a window offers units up to its own size.
+const LARGEST_UNIT: Record<WindowType, StatUnit> = {month: "month", quarter: "quarter", year: "year", all: "year", range: "year"};
+
+export const unitsForWindow = (type: WindowType): StatUnit[] =>
+  STAT_UNITS.slice(0, STAT_UNITS.indexOf(LARGEST_UNIT[type]) + 1);
+
+// The unit until one is picked (?u): about 6–40 values for the window.
+export function defaultUnitFor(window: InsightsWindow): StatUnit {
+  if (window.type === "month") return "day";
+  if (window.type === "quarter") return "week";
+  if (window.type === "range" && window.from && window.to) {
+    const days = (Date.parse(window.to) - Date.parse(window.from)) / 86_400_000 + 1;
+    if (days <= 31) return "day";
+    if (days <= 190) return "week";
+    if (days <= 366 * 4) return "month";
+    return "year";
+  }
+  return "month";
+}
 
 export const STAT_KEYS = ["count", "sum", "mean", "median", "min", "max", "stdDev", "variance", "p90"] as const;
 export type StatKey = (typeof STAT_KEYS)[number];
@@ -105,13 +139,22 @@ export function parseInsightsQuery(source: ParamSource): InsightsQuery {
   const rawDomain = read(source, "dom");
   const domain = (INSIGHTS_DOMAINS as readonly string[]).includes(rawDomain ?? "") ? (rawDomain as InsightsDomain) : "expense";
 
-  const rawType = read(source, "p");
-  const periodType = (BUDGET_PERIOD_TYPES as string[]).includes(rawType ?? "") ? (rawType as BudgetPeriodType) : "MONTHLY";
-  const anchor = parseMonthAnchor(read(source, "at"));
-  const rawMonth = Number(read(source, "m"));
-  const month = Number.isInteger(rawMonth) && rawMonth >= 1 && rawMonth <= 12 ? rawMonth : anchor.getUTCMonth() + 1;
+  const rawType = read(source, "p") ?? "";
+  const type = (WINDOW_TYPES as readonly string[]).includes(rawType) ? (rawType as WindowType) : Object.hasOwn(LEGACY_WINDOW_TYPES, rawType) ? LEGACY_WINDOW_TYPES[rawType] : DEFAULT_WINDOW_TYPE;
+  let anchor = parseMonthAnchor(read(source, "at"));
+  // The old "specific month" (?m) was a month of the anchor's year.
+  const legacyMonth = Number(read(source, "m"));
+  if (rawType === "MONTH_OF_YEAR" && Number.isInteger(legacyMonth) && legacyMonth >= 1 && legacyMonth <= 12) {
+    anchor = new Date(Date.UTC(anchor.getUTCFullYear(), legacyMonth - 1, 1));
+  }
   const from = read(source, "from");
   const to = read(source, "to");
+  const window: InsightsWindow = {
+    type,
+    anchor: monthKey(anchor),
+    from: isIsoDate(from) ? from : null,
+    to: isIsoDate(to) ? to : null,
+  };
 
   const empty = (): FacetGroup => ({itemCategoryIds: [], contractCategoryIds: [], supplierCategoryIds: [], supplierIds: [], tagIds: []});
   const include = empty();
@@ -122,27 +165,23 @@ export function parseInsightsQuery(source: ParamSource): InsightsQuery {
     exclude[field] = ids.exclude;
   }
 
+  // A unit too large for the window falls back to the window's own size; the old entry units
+  // ("item" / "bill") to the default.
   const rawUnit = read(source, "u");
-  const unit = (STAT_UNITS as readonly string[]).includes(rawUnit ?? "") ? (rawUnit as StatUnit) : DEFAULT_STAT_UNIT;
+  const units = unitsForWindow(type);
+  const unit = !(STAT_UNITS as readonly string[]).includes(rawUnit ?? "") ? defaultUnitFor(window)
+    : units.includes(rawUnit as StatUnit) ? (rawUnit as StatUnit) : units[units.length - 1];
 
   const rawBy = read(source, "by");
   const parsedBy = (BREAKDOWN_DIMENSIONS as readonly string[]).includes(rawBy ?? "") ? (rawBy as BreakdownDimension) : "category";
-  // Combinations a domain doesn't have fall back: line items only exist on bills, and a saving's
-  // counterparty is its pot, the same as its category.
-  const isPayments = domain === "income" || domain === "saving";
+  // A saving's counterparty is its pot, the same as its category.
   const by = domain === "saving" && parsedBy === "counterparty" ? "category" : parsedBy;
 
   return {
     domain,
-    unit: isPayments && unit === "item" ? DEFAULT_STAT_UNIT : unit,
+    unit,
     by,
-    window: {
-      periodType,
-      anchor: monthKey(anchor),
-      month,
-      from: isIsoDate(from) ? from : null,
-      to: isIsoDate(to) ? to : null,
-    },
+    window,
     expense: {include, exclude},
     income: {
       categoryIds: parseSignedIds(read(source, INCOME_PARAM_KEYS.categoryIds)),
@@ -162,9 +201,8 @@ export function serializeViewQuery(query: InsightsQuery): string {
     if (value) params.set(key, value);
   };
   set("dom", query.domain === "expense" ? null : query.domain);
-  set("p", query.window.periodType === "MONTHLY" ? null : query.window.periodType);
-  if (query.window.periodType === "MONTH_OF_YEAR") set("m", String(query.window.month));
-  if (query.window.periodType === "RANGE") {
+  set("p", query.window.type === DEFAULT_WINDOW_TYPE ? null : query.window.type);
+  if (query.window.type === "range") {
     set("from", query.window.from);
     set("to", query.window.to);
   }
@@ -174,7 +212,7 @@ export function serializeViewQuery(query: InsightsQuery): string {
   set(INCOME_PARAM_KEYS.categoryIds, serializeSignedIds(query.income.categoryIds));
   set(INCOME_PARAM_KEYS.sourceIds, serializeSignedIds(query.income.sourceIds));
   set(SAVING_PARAM_KEYS.targetIds, serializeSignedIds(query.saving.targetIds));
-  set("u", query.unit === DEFAULT_STAT_UNIT ? null : query.unit);
+  set("u", query.unit === defaultUnitFor(query.window) ? null : query.unit);
   set("by", query.by === "category" ? null : query.by);
   return params.toString();
 }

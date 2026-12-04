@@ -1,30 +1,39 @@
 "use client";
 
 import type {SortDescriptor} from "@heroui/react";
-import {Button, Card} from "@heroui/react";
+import {Button, ButtonGroup, Card} from "@heroui/react";
 import {useFormatter, useTranslations} from "next-intl";
 import {useRouter, useSearchParams} from "next/navigation";
 import {useCallback, useEffect, useMemo, useRef, useState} from "react";
 import {LuChevronDown, LuDownload} from "react-icons/lu";
 import DataTable from "@/components/DataTable";
-import {addDays, isoWeek} from "@/features/expense/shared/db/cumulativeChart";
-import {monthKey} from "@/features/budget/period";
+import {addDays, dateKey, isoWeek} from "@/features/expense/shared/db/cumulativeChart";
 import {useInsightsParams} from "@/hooks/useInsightsParams";
-import type {InsightsTableResponse, InsightsTableRow, PeriodRow, TableSortKey} from "@/features/insights/table";
-import {INSIGHTS_SERIES, seriesOf, type InsightsSeries} from "@/features/insights/params";
+import {
+  DEFAULT_TABLE_LEVEL,
+  tableLevelsFor,
+  type InsightsTableResponse,
+  type InsightsTableRow,
+  type PeriodRow,
+  type TableLevel,
+  type TableSortKey,
+} from "@/features/insights/table";
+import {INSIGHTS_SERIES, seriesOf, type InsightsSeries, type StatUnit} from "@/features/insights/params";
 import {SERIES_LABEL_KEYS} from "@/features/insights/colors";
-import {dimensionKey} from "@/features/insights/labels";
+import {dimensionKey, tableLevelKey} from "@/features/insights/labels";
+import {anchorParam} from "@/features/insights/window";
 
 const LIMIT = 40;
 // URL keys that only shape the charts, so changing them must not refetch the table. The unit (?u)
-// does: it decides whether the table lists entries or periods.
+// does: it sizes the period rows.
 const DISPLAY_ONLY_KEYS = ["by"];
 
-type Rows = {mode: "entries"; rows: InsightsTableRow[]} | {mode: "periods"; unit: "day" | "week" | "month"; rows: PeriodRow[]};
+type Rows = {mode: "entries"; rows: InsightsTableRow[]} | {mode: "periods"; unit: StatUnit; rows: PeriodRow[]};
 
-// The table follows the page-wide unit: single entries ("Position" / "Beleg / Zahlung") or one row
-// per day / week / month. Paged and sorted on the server; collapsed by default and only fetched once
-// opened. Clicking an entry opens it; clicking a period drills down into it.
+// The table has its own level switch, kept in the component like its sort: line items, bills /
+// payments, or one row per period of the page-wide unit (?u). Paged and sorted on the server;
+// collapsed by default and only fetched once opened. Clicking an entry opens it; clicking a period
+// drills down into it.
 export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: number | null}) {
   const t = useTranslations("insights");
   const tFields = useTranslations("fields");
@@ -40,6 +49,9 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
   }, [searchParams]);
 
   const [isOpen, setIsOpen] = useState(false);
+  const [pickedLevel, setLevel] = useState<TableLevel>(DEFAULT_TABLE_LEVEL);
+  const levels = tableLevelsFor(query.domain);
+  const level = levels.includes(pickedLevel) ? pickedLevel : DEFAULT_TABLE_LEVEL;
   const [sortDescriptor, setSortDescriptor] = useState<SortDescriptor>({column: "date", direction: "descending"});
   const [data, setData] = useState<Rows | null>(null);
   const [total, setTotal] = useState(0);
@@ -48,19 +60,20 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
   const isLoadingMoreRef = useRef(false);
   const requestId = useRef(0);
 
-  // Entries and periods have different columns, so a unit change starts from the date sort again.
+  // Entries and periods have different columns, so a level or unit change starts from the date sort again.
   const unit = query.unit;
   useEffect(() => {
     setSortDescriptor({column: "date", direction: "descending"});
-  }, [unit]);
+  }, [level, unit]);
 
   const sortBy = String(sortDescriptor.column) as TableSortKey;
   const sortDir = sortDescriptor.direction === "descending" ? "desc" : "asc";
 
-  // Exactly the table's rows: same filters, unit and sort. A Content-Disposition attachment, so
+  // Exactly the table's rows: same filters, level, unit and sort. A Content-Disposition attachment, so
   // assigning the URL downloads without leaving the page.
   function exportCsv() {
     const params = new URLSearchParams(filterString);
+    params.set("level", level);
     params.set("sortBy", sortBy);
     params.set("sortDir", sortDir);
     window.location.assign(`/api/insights/export?${params.toString()}`);
@@ -69,6 +82,7 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
   const fetchRows = useCallback(async (offset: number, mode: "replace" | "append") => {
     const current = ++requestId.current;
     const params = new URLSearchParams(filterString);
+    params.set("level", level);
     params.set("sortBy", sortBy);
     params.set("sortDir", sortDir);
     params.set("offset", String(offset));
@@ -91,7 +105,7 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
       isLoadingMoreRef.current = false;
       setIsLoadingMore(false);
     }
-  }, [filterString, sortBy, sortDir]);
+  }, [filterString, level, sortBy, sortDir]);
 
   useEffect(() => {
     if (isOpen) fetchRows(0, "replace");
@@ -117,23 +131,34 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
   const series = seriesOf(query.domain);
   const utc = (day: string) => new Date(`${day}T00:00:00Z`);
 
-  function periodLabel(row: PeriodRow, periodUnit: "day" | "week" | "month"): string {
+  function periodLabel(row: PeriodRow, periodUnit: StatUnit): string {
     const start = utc(row.date);
+    if (periodUnit === "year") return String(start.getUTCFullYear());
+    if (periodUnit === "quarter") return t("quarterLabel", {quarter: Math.floor(start.getUTCMonth() / 3) + 1, year: start.getUTCFullYear()});
     if (periodUnit === "month") return format.dateTime(start, {month: "long", year: "numeric", timeZone: "UTC"});
     if (periodUnit === "day") return format.dateTime(start, {weekday: "short", day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"});
     const range = format.dateTimeRange(start, addDays(start, 6), {day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC"});
     return `${t("weekLabel", {week: isoWeek(start)})} · ${range}`;
   }
 
-  // Drill down: a month opens as days, a week as a range by day, a day as its single entries.
-  function drillInto(row: PeriodRow, periodUnit: "day" | "week" | "month") {
-    if (periodUnit === "month") {
-      const at = row.date.slice(0, 7);
-      update({p: null, m: null, from: null, to: null, at: at === monthKey(new Date()) ? null : at, u: "day"});
+  // Drill down: a year or quarter opens as its months, a month as its days, a week as a range by day,
+  // a day as its single bills / payments.
+  function drillInto(row: PeriodRow, periodUnit: StatUnit) {
+    const start = utc(row.date);
+    if (periodUnit === "year" || periodUnit === "quarter" || periodUnit === "month") {
+      update({
+        p: periodUnit === "month" ? null : periodUnit,
+        at: anchorParam(periodUnit, start),
+        m: null,
+        from: null,
+        to: null,
+        u: periodUnit === "month" ? "day" : "month",
+      });
       return;
     }
-    const to = periodUnit === "week" ? addDays(utc(row.date), 6).toISOString().slice(0, 10) : row.date;
-    update({p: "RANGE", m: null, at: null, from: row.date, to, u: periodUnit === "week" ? "day" : null});
+    const to = periodUnit === "week" ? dateKey(addDays(start, 6)) : row.date;
+    update({p: "range", m: null, from: row.date, to, u: "day"});
+    if (periodUnit === "day") setLevel("bill");
   }
 
   const entryColumns = [
@@ -191,10 +216,22 @@ export default function InsightsTable({activeWorkspaceId}: {activeWorkspaceId: n
           <Card.Title>{t("tableTitle")}</Card.Title>
           {isOpen && data ? <span className="text-sm font-normal text-muted">{countLabel}</span> : null}
         </Button>
-        <Button size="sm" variant="tertiary" onPress={exportCsv}>
-          <LuDownload/>
-          {t("exportCsv")}
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <ButtonGroup size="sm" aria-label={t("tableLevelLabel")}>
+            {levels.map((option) => (
+              <Button key={option} variant={option === level ? "secondary" : "tertiary"} onPress={() => {
+                setLevel(option);
+                setIsOpen(true);
+              }}>
+                {t(tableLevelKey(option, query.domain), {unit: t(`unit.${query.unit}`)})}
+              </Button>
+            ))}
+          </ButtonGroup>
+          <Button size="sm" variant="tertiary" onPress={exportCsv}>
+            <LuDownload/>
+            {t("exportCsv")}
+          </Button>
+        </div>
       </Card.Header>
       {isOpen && data ? (
         <Card.Content>
