@@ -2,12 +2,12 @@ import {client} from "@/lib/prisma";
 import {determineStatus} from "@/lib/status";
 import {buildContractWhere, type ContractFilters} from "@/features/expense/fixed/db/contractWhere";
 import {
-  addDays,
   addMonths,
   buildMonthView,
   buildYearView,
   dateKey,
   earliestDay,
+  projectionEnd,
   type ChartMode,
   utcDate,
 } from "@/features/expense/shared/db/cumulativeChart";
@@ -33,8 +33,8 @@ export async function getFixedExpenseChartData(
 
   const now = new Date();
   const today = utcDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  // Far enough out to cover the 1Y view's Dec 31 — 1M only ever needs through this month's end.
-  const projectionHorizon = utcDate(today.getUTCFullYear(), 11, 31);
+  // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
+  const projectUntil = projectionEnd(today, offset);
 
   const active = contracts.filter((contract) => determineStatus(contract) === "Active");
 
@@ -54,7 +54,7 @@ export async function getFixedExpenseChartData(
       forEachOccurrence(
         {startDate: contract.startDate, endDate: contract.endDate, frequency: contract.frequency},
         contract.startDate,
-        addDays(projectionHorizon, 1),
+        projectUntil,
         (occurrence) => {
           const key = dateKey(occurrence);
           const target = occurrence <= today ? totalsByDay : upcomingTotalsByDay;

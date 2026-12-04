@@ -188,6 +188,17 @@ export function chartWindow(granularity: Granularity, offset: number, today: Dat
 }
 
 /**
+ * Exclusive end up to which the chart builders project recurring records (contracts, fixed income,
+ * savings plans) into upcoming occurrences: the end of the current calendar year, or of the period
+ * the navigator has been stepped forward to. Every granularity shifts by the same `offset`, and for
+ * offset > 0 the 1Y window always reaches furthest, so its end covers the 1W and 1M windows too.
+ * Without this, stepping into next year showed no forecast at all (issue #9).
+ */
+export function projectionEnd(today: Date, offset: number): Date {
+  return chartWindow("1Y", Math.max(0, offset), today).end;
+}
+
+/**
  * The earliest day present across one or more day-total maps — i.e. the realized data horizon of the
  * streams those maps were built from, used to stop a Ø baseline reaching back before any data
  * existed. Returns null for empty maps ("no baseline is possible yet").

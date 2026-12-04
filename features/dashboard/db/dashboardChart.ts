@@ -16,6 +16,7 @@ import {
   type Granularity,
   dateKey,
   earliestDay,
+  projectionEnd,
   utcDate,
 } from "@/features/expense/shared/db/cumulativeChart";
 import {fitsGranularity, forEachOccurrence} from "@/features/expense/shared/db/recurrence";
@@ -46,7 +47,7 @@ function streamFor(
   oneOff: OneOff[],
   recurring: Recurring[],
   today: Date,
-  projectionHorizon: Date,
+  projectUntil: Date,
 ): {totalsByDay: Map<string, number>; upcomingTotalsByDay: Map<string, number>; dataStart: Date | null} {
   const totalsByDay = new Map<string, number>();
   const upcomingTotalsByDay = new Map<string, number>();
@@ -57,7 +58,7 @@ function streamFor(
   }
   for (const row of recurring) {
     if (!fitsGranularity(row.frequency, granularity)) continue;
-    forEachOccurrence(row, row.startDate, addDays(projectionHorizon, 1), (occurrence) => {
+    forEachOccurrence(row, row.startDate, projectUntil, (occurrence) => {
       const key = dateKey(occurrence);
       const target = occurrence <= today ? totalsByDay : upcomingTotalsByDay;
       target.set(key, (target.get(key) ?? 0) + row.amount);
@@ -76,12 +77,12 @@ function buildViews(
   today: Date,
   offset: number,
   baseline: Baseline,
-  projectionHorizon: Date,
+  projectUntil: Date,
   mode: ChartMode,
 ): DashboardChartData {
-  const week = streamFor("1W", oneOff, recurring, today, projectionHorizon);
-  const month = streamFor("1M", oneOff, recurring, today, projectionHorizon);
-  const year = streamFor("1Y", oneOff, recurring, today, projectionHorizon);
+  const week = streamFor("1W", oneOff, recurring, today, projectUntil);
+  const month = streamFor("1M", oneOff, recurring, today, projectUntil);
+  const year = streamFor("1Y", oneOff, recurring, today, projectUntil);
 
   return {
     "1W": buildWeekView(week.totalsByDay, addDays(today, offset * 7), {
@@ -127,7 +128,8 @@ export async function getDashboardExpenseChartData(
 
   const now = new Date();
   const today = utcDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const projectionHorizon = utcDate(today.getUTCFullYear(), 11, 31);
+  // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
+  const projectUntil = projectionEnd(today, offset);
 
   return buildViews(
     bills.map((bill) => ({date: bill.date, amount: Number(bill.totalAmount)})),
@@ -142,7 +144,7 @@ export async function getDashboardExpenseChartData(
     today,
     offset,
     baseline,
-    projectionHorizon,
+    projectUntil,
     mode,
   );
 }
@@ -167,7 +169,8 @@ export async function getDashboardIncomeChartData(
 
   const now = new Date();
   const today = utcDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const projectionHorizon = utcDate(today.getUTCFullYear(), 11, 31);
+  // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
+  const projectUntil = projectionEnd(today, offset);
 
   return buildViews(
     variableIncome.map((income) => ({date: income.startDate, amount: Number(income.totalAmount)})),
@@ -182,7 +185,7 @@ export async function getDashboardIncomeChartData(
     today,
     offset,
     baseline,
-    projectionHorizon,
+    projectUntil,
     mode,
   );
 }
@@ -209,7 +212,8 @@ export async function getDashboardSavingChartData(
 
   const now = new Date();
   const today = utcDate(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-  const projectionHorizon = utcDate(today.getUTCFullYear(), 11, 31);
+  // Through this year's Dec 31, or the period the navigator was stepped forward to (#9).
+  const projectUntil = projectionEnd(today, offset);
 
   return buildViews(
     oneOffs.map((saving) => ({date: saving.startDate, amount: Number(saving.totalAmount)})),
@@ -224,7 +228,7 @@ export async function getDashboardSavingChartData(
     today,
     offset,
     baseline,
-    projectionHorizon,
+    projectUntil,
     mode,
   );
 }
