@@ -3,6 +3,8 @@
 // periodKey used to look up per-instance overrides. Kept free of the Prisma client so both the
 // server (actuals) and the client (period label) can use it.
 
+import {countOccurrences, forEachPaidSpan} from "@/features/expense/shared/db/recurrence";
+
 export type BudgetPeriodType = "MONTHLY" | "QUARTERLY" | "YEARLY" | "MONTH_OF_YEAR" | "RANGE" | "OPEN";
 
 export const BUDGET_PERIOD_TYPES: BudgetPeriodType[] = [
@@ -182,34 +184,35 @@ export type ContractForContribution = {
   isRecurring: boolean;
 };
 
-// Counts a contract's trigger dates in [lower, upperExclusive). Triggers are anchored on the
-// contract's startDate and stepped by its cycle (in whole months: monthly 1, quarterly 3, yearly
-// 12), so counts are calendar-accurate integers. Jumps close to `lower` before walking so a
-// long-running contract over a wide window doesn't iterate from its start.
-function countTriggers(anchor: Date, lower: Date, upperExclusive: Date, periodMonths: number): number {
-  const approxMonths =
-    (lower.getUTCFullYear() - anchor.getUTCFullYear()) * 12 + (lower.getUTCMonth() - anchor.getUTCMonth());
-  let k = Math.max(0, Math.floor(approxMonths / periodMonths) - 2);
-  let count = 0;
-  for (let guard = 0; guard < 100000; guard++) {
-    const trigger = addUTCMonths(anchor, k * periodMonths);
-    if (trigger >= upperExclusive) break;
-    if (trigger >= lower) count += 1;
-    k += 1;
-  }
-  return count;
+// Calendar months from `a` to `b`, each day counting as 1/(days in its month): a whole calendar month
+// is exactly 1 whatever its length, and 15.03. to 15.03. a year later is exactly 12.
+function calendarMonths(a: Date, b: Date): number {
+  const position = (date: Date) => {
+    const year = date.getUTCFullYear();
+    const month = date.getUTCMonth();
+    const daysInMonth = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+    const intoMonth = (date.getTime() - Date.UTC(year, month, 1)) / MS_PER_DAY;
+    return year * 12 + month + intoMonth / daysInMonth;
+  };
+  return position(b) - position(a);
 }
 
 // How much a single contract contributes to a budget window. Two regimes, both clamped to the
 // contract's active span [startDate, endDate]:
-//   • cycle fits inside the window (periodMonths ≤ windowMonths) → COUNT the real trigger dates in
-//     the window. Bounded windows forecast the WHOLE window (so a fresh yearly budget already shows
-//     its monthly contracts filling up); OPEN has no end, so it counts only up to `now`.
-//   • cycle longer than the window → AMORTIZE: amount × (windowMonths / periodMonths), scaled by how
-//     much of the window the contract is actually active for (a yearly contract in a monthly budget
-//     = 1/12, prorated if it starts/ends mid-window).
-// Non-recurring (One-time) contracts are a single dated charge: the amount if their startDate lands
-// in the window, else 0. `windowMonths` comes from windowMonthsFor(); pass the budget's own `now`.
+//   • cycle fits inside the window (periodMonths ≤ windowMonths) → COUNT the real payment dates in
+//     the window, projected by recurrence.ts like everywhere else (weekly steps in days, a monthly
+//     contract started on the 31st pays on Feb 28). Bounded windows forecast the WHOLE window (so a
+//     fresh yearly budget already shows its monthly contracts filling up); OPEN has no end, so it
+//     counts only up to `now`.
+//   • cycle longer than the window → AMORTIZE: each payment is spread evenly over the span it pays
+//     for, and the window gets the part of that span inside it. The span runs from the payment to
+//     the next due date, cut short by the contract's endDate (see forEachPaidSpan). An ongoing yearly
+//     contract thus puts exactly 1/12 into every whole month; one billed on 01.09. for the rest of
+//     the year and ended on 31.12. puts 1/4 into each of Sep–Dec; one ended a week after its start
+//     puts its whole amount into that week. What is spread always adds up to what was paid.
+// Non-recurring (One-time) contracts, and a frequency below once a year, are a single dated charge:
+// the amount if their startDate lands in the window, else 0. `windowMonths` comes from
+// windowMonthsFor(); pass the budget's own `now`.
 export function computeContractContribution(
   contract: ContractForContribution,
   window: {start: Date | null; end: Date | null},
@@ -228,23 +231,29 @@ export function computeContractContribution(
 
   if (lower >= upper) return 0;
 
-  // One-time: a single charge on its startDate.
-  if (!isRecurring) {
+  // One-time: a single charge on its startDate. A recurring frequency below 1/year is read the same
+  // way, as recurrence.ts does.
+  if (!isRecurring || !(frequencyValue >= 1)) {
     return startDate >= lower && startDate < upper ? totalAmount : 0;
   }
 
   const periodMonths = 12 / frequencyValue;
+  const record = {startDate, endDate, frequency: {value: frequencyValue, isRecurring}};
 
   if (periodMonths <= windowMonths) {
-    return countTriggers(startDate, lower, upper, periodMonths) * totalAmount;
+    return countOccurrences(record, lower, upper) * totalAmount;
   }
 
   // Amortize. This branch is only reached when windowMonths is finite (periodMonths is finite and
   // strictly smaller windows land here), so window.start is non-null.
-  const windowDays = daysBetween(window.start as Date, winEnd);
-  const overlapDays = daysBetween(lower, upper);
-  const activeFraction = windowDays > 0 ? Math.min(1, overlapDays / windowDays) : 0;
-  return totalAmount * (windowMonths / periodMonths) * activeFraction;
+  const windowStart = window.start as Date;
+  let total = 0;
+  forEachPaidSpan(record, windowStart, winEnd, (spanStart, spanEnd) => {
+    const from = spanStart > windowStart ? spanStart : windowStart;
+    const to = spanEnd < winEnd ? spanEnd : winEnd;
+    if (to > from) total += (totalAmount * calendarMonths(from, to)) / calendarMonths(spanStart, spanEnd);
+  });
+  return total;
 }
 
 export type Window = {start: Date | null; end: Date | null}; // [start, end), null = unbounded
