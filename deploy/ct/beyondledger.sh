@@ -53,6 +53,8 @@ function update_script() {
     msg_error "No ${APP} Installation Found!"
     exit
   fi
+  # Older installs have an `update` command that looks in the community-scripts repo.
+  write_update_entrypoint beyondledger beyondledger
   msg_info "Updating ${APP}"
   cd /opt/beyondledger || exit
   # Build with the app still RUNNING, then restart at the very end. If any step fails, the current

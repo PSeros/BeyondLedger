@@ -164,7 +164,8 @@ container, `deploy/install/beyondledger-install.sh` does the following:
 The host script then runs `npm run db:init` with the language you picked. The app is available at
 `http://<container-ip>:3000`.
 
-**To update**, run the same command in a shell inside the container. It runs `git pull --ff-only`,
+**To update**, run `update` in a shell inside the container. If it reports "No update script found",
+run the install command from above inside the container once; that also repairs `update`. The update runs `git pull --ff-only`,
 `npm ci`, `npx prisma generate`, `npx prisma migrate deploy` and `npm run build` while the old
 version keeps serving. Then it rewrites the service unit and restarts the service.
 
