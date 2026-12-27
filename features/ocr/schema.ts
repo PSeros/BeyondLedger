@@ -51,20 +51,19 @@ export function buildBillDraftSchema(itemCategoryNames: string[], supplierCatego
           ),
           quantity: z
             .number()
-            .describe(
-              "Quantity purchased (1 if not stated). Keep it negative if the document prints it " +
-                "negative, e.g. a returned article or a deposit return (Pfand/Leergut).",
-            ),
+            // refine() isn't emitted into the JSON schema, so the provider never sees it.
+            .refine((quantity) => quantity >= 0)
+            .describe("Quantity purchased (1 if not stated)."),
           unitPrice: z
             .number()
             .describe(
-              "Price per unit. Use a negative price for lines that give money back — deposit " +
-                "returns (Pfand/Leergut), refunds, returned articles and discount lines — so the " +
-                "line total is negative.",
+              "Price per unit. Positive for everything the customer pays, including a charged " +
+                "deposit (Pfand). Negative only if the line reduces the total, i.e. its amount is " +
+                "printed with a minus sign (e.g. -0.25 or 0,25-).",
             ),
         }),
       )
-      .describe("The individual purchased line items. Empty if the document has no itemization."),
+      .describe("All printed line items, including those with a negative amount. Empty if the document has no itemization."),
   });
 }
 
