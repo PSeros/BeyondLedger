@@ -216,7 +216,7 @@ function ItemRowFields({
           label={tFields("quantity")}
           value={row.quantity}
           onChange={(quantity) => onChange({quantity})}
-          signToggle
+          min={0}
         />
         <RowNumber
           name="itemUnitPrice"
@@ -268,6 +268,7 @@ function RowNumber({
   onChange,
   optional,
   signToggle,
+  min,
 }: {
   name: string;
   label: string;
@@ -277,6 +278,7 @@ function RowNumber({
   // Adds a touch-only ± button (see below). Only for fields that may go negative — a bill line can
   // give money back (Pfand/Leergut, a refund, a returned article).
   signToggle?: boolean;
+  min?: number;
 }) {
   const t = useTranslations("forms");
 
@@ -297,7 +299,7 @@ function RowNumber({
       <div className="flex min-w-0 items-center gap-1">
         {/* min-w-0 so the input yields the button's width instead of widening the grid column —
             an <input> carries a wide intrinsic min-width. */}
-        <Input type="number" step="any" inputMode="decimal" className="min-w-0 flex-1"/>
+        <Input type="number" step="any" min={min} inputMode="decimal" className="min-w-0 flex-1"/>
         {signToggle ? (
           <Button
             type="button"
